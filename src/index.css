@@ -1,0 +1,174 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", "Noto Sans SC", system-ui, sans-serif;
+  --font-sans: "Noto Sans SC", "Outfit", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    font-family: var(--font-sans);
+    background-color: #0e141c;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-pedestal {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    radial-gradient(circle at 50% 62%, rgba(56, 189, 248, 0.14), rgba(10, 15, 24, 0.92) 72%);
+  background-size: 10px 10px, 10px 10px, 100% 100%;
+}
+
+/* Custom slim scrollbar for encyclopedia / stage panels */
+.tactical-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.tactical-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.tactical-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 3px;
+}
+
+.tactical-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}
+
+@keyframes portrait-alert {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+.landscape-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 767px) {
+  .landscape-hint {
+    display: flex;
+  }
+}
+
+/* Short mobile landscape optimizations */
+@media (max-height: 500px) {
+  .short-hide {
+    display: none !important;
+  }
+  .short-compact-header {
+    min-height: 38px !important;
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+  .short-compact-pad {
+    padding: 8px !important;
+  }
+}
+
+/* Custom audio volume sliders */
+.audio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(51, 65, 85, 0.9);
+  outline: none;
+  cursor: pointer;
+}
+
+.audio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid #0f172a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease;
+}
+
+.audio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.audio-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid #0f172a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease;
+}
+
+.audio-slider-amber::-webkit-slider-thumb {
+  background: #fbbf24;
+}
+.audio-slider-amber::-moz-range-thumb {
+  background: #fbbf24;
+}
+.audio-slider-amber {
+  accent-color: #fbbf24;
+}
+
+.audio-slider-sky::-webkit-slider-thumb {
+  background: #38bdf8;
+}
+.audio-slider-sky::-moz-range-thumb {
+  background: #38bdf8;
+}
+.audio-slider-sky {
+  accent-color: #38bdf8;
+}
+
+.audio-slider-emerald::-webkit-slider-thumb {
+  background: #34d399;
+}
+.audio-slider-emerald::-moz-range-thumb {
+  background: #34d399;
+}
+.audio-slider-emerald {
+  accent-color: #34d399;
+}
+
+.audio-slider-muted::-webkit-slider-thumb {
+  background: #64748b;
+}
+.audio-slider-muted::-moz-range-thumb {
+  background: #64748b;
+}
+.audio-slider-muted {
+  opacity: 0.58;
+  accent-color: #64748b;
+}

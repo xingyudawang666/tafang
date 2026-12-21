@@ -1,0 +1,6 @@
+{
+  "name": "元素防线 Element Frontline",
+  "description": "2D 横屏元素策略塔防游戏：部署八名元素干员，组合八种元素反应与阻挡防线，守住第一章五道边境裂隙关卡。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
