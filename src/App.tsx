@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, Infinity as InfinityIcon, Play, RotateCw, SlidersHorizontal, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Award, BookOpen, Infinity as InfinityIcon, Play, RotateCw, SlidersHorizontal, Trophy, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattleView } from './components/BattleView';
 import { EncyclopediaModal, EncyclopediaTab } from './components/EncyclopediaModal';
@@ -11,11 +11,14 @@ import {
   ELEMENT_META,
   ENDLESS_MILESTONES,
   ENDLESS_STAGE,
+  MAX_OPERATOR_LEVEL,
+  OPERATORS,
   evaluateNewMilestones,
+  getShardTrainCost,
   getUpgradeCost,
 } from './game/data';
 import { sound } from './game/sound';
-import { clearActiveBattle, insertEndlessScore, loadActiveBattle, loadSave, persistSave } from './game/storage';
+import { clearActiveBattle, insertEndlessScore, isOnline, loadActiveBattle, loadSave, persistSave } from './game/storage';
 import {
   AudioSettings,
   BattleSummary,
@@ -28,8 +31,43 @@ import {
   StageDef,
 } from './game/types';
 
-function TitleAmbientCanvas() {
+const UI_SESSION_KEY = 'element_frontline_ui_session_v1';
+
+interface UiSessionState {
+  screen: 'TITLE' | 'STAGE_SELECT';
+  encyclopediaTab: EncyclopediaTab | null;
+}
+
+function loadUiSession(): UiSessionState {
+  try {
+    const raw = sessionStorage.getItem(UI_SESSION_KEY);
+    if (!raw) return { screen: 'TITLE', encyclopediaTab: null };
+    const parsed = JSON.parse(raw) as Partial<UiSessionState>;
+    const validTabs: EncyclopediaTab[] = ['operators', 'bonds', 'reactions', 'enemies', 'profile'];
+    return {
+      screen: parsed.screen === 'STAGE_SELECT' ? 'STAGE_SELECT' : 'TITLE',
+      encyclopediaTab:
+        parsed.encyclopediaTab && validTabs.includes(parsed.encyclopediaTab)
+          ? parsed.encyclopediaTab
+          : null,
+    };
+  } catch {
+    return { screen: 'TITLE', encyclopediaTab: null };
+  }
+}
+
+function saveUiSession(state: UiSessionState) {
+  try {
+    sessionStorage.setItem(UI_SESSION_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function TitleAmbientCanvas({ paused = false }: { paused?: boolean }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     const canvas = ref.current;
@@ -104,7 +142,7 @@ function TitleAmbientCanvas() {
     window.addEventListener('resize', resize);
 
     const tick = (now: number) => {
-      if (!document.hidden) {
+      if (!document.hidden && !pausedRef.current) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const w = canvas.width;
@@ -157,7 +195,8 @@ export default function App() {
     }
     return snap;
   });
-  const [screen, setScreen] = useState<ScreenMode>(() => (resumeSnapshot ? 'PLAYING' : 'TITLE'));
+  const [initialUi] = useState<UiSessionState>(() => loadUiSession());
+  const [screen, setScreen] = useState<ScreenMode>(() => (resumeSnapshot ? 'PLAYING' : initialUi.screen));
   const [activeStage, setActiveStage] = useState<StageDef>(() => {
     if (resumeSnapshot) {
       if (resumeSnapshot.stageId === ENDLESS_STAGE.id) return ENDLESS_STAGE;
@@ -165,11 +204,15 @@ export default function App() {
     }
     return ALL_CAMPAIGN_STAGES[0];
   });
-  const [encyclopediaTab, setEncyclopediaTab] = useState<EncyclopediaTab | null>(null);
+  const [encyclopediaTab, setEncyclopediaTab] = useState<EncyclopediaTab | null>(() =>
+    resumeSnapshot ? null : initialUi.encyclopediaTab
+  );
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [battleHasBoss, setBattleHasBoss] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [online, setOnline] = useState<boolean>(() => isOnline());
+  const [offlineSaveBlocked, setOfflineSaveBlocked] = useState<boolean>(() => !isOnline());
   const [lastEndlessMeta, setLastEndlessMeta] = useState<{
     rank: number | null;
     isNewRecord: boolean;
@@ -178,12 +221,46 @@ export default function App() {
     crystalsEarned: number;
   } | null>(null);
 
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  }, [save]);
+
+  useEffect(() => {
+    if (screen !== 'PLAYING') {
+      saveUiSession({ screen, encyclopediaTab });
+    }
+  }, [screen, encyclopediaTab]);
+
   const bgmScene: BgmScene = screen === 'PLAYING' ? (battleHasBoss ? 'boss' : 'battle') : 'menu';
 
   useEffect(() => {
     sound.applyAudioSettings(save.audio);
-    persistSave(save);
+    const res = persistSave(save);
+    if (!res.ok && res.reason === 'offline') {
+      setOfflineSaveBlocked(true);
+    } else if (res.ok) {
+      setOfflineSaveBlocked(false);
+    }
   }, [save]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setOnline(true);
+      const res = persistSave(saveRef.current);
+      if (res.ok) setOfflineSaveBlocked(false);
+    };
+    const handleOffline = () => {
+      setOnline(false);
+      setOfflineSaveBlocked(true);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     sound.setBgmScene(bgmScene);
@@ -252,26 +329,32 @@ export default function App() {
     });
   }, []);
 
-  const handleUpgradeOperator = useCallback((opId: string) => {
+  const handleUpgradeOperator = useCallback((opId: string, mode: 'normal' | 'shard' = 'normal') => {
     setSave((prev) => {
       const lv = prev.operatorLevels[opId] ?? 1;
-      if (lv >= 10) return prev;
+      if (lv >= MAX_OPERATOR_LEVEL) return prev;
+      if (mode === 'shard') {
+        const shardCost = getShardTrainCost(lv);
+        if (prev.shards < shardCost) return prev;
+        sound.playSkill();
+        return {
+          ...prev,
+          shards: prev.shards - shardCost,
+          operatorLevels: { ...prev.operatorLevels, [opId]: lv + 1 },
+        };
+      }
       const cost = getUpgradeCost(lv);
-      if (prev.gold < cost.gold || prev.xp < cost.xp) return prev;
+      if (prev.gold < cost.gold || prev.xp < cost.xp || prev.shards < cost.shards) return prev;
       sound.playSkill();
       return {
         ...prev,
         gold: prev.gold - cost.gold,
         xp: prev.xp - cost.xp,
+        shards: prev.shards - cost.shards,
         operatorLevels: { ...prev.operatorLevels, [opId]: lv + 1 },
       };
     });
   }, []);
-
-  const saveRef = useRef(save);
-  useEffect(() => {
-    saveRef.current = save;
-  }, [save]);
 
   const handleBattleFinish = useCallback((summary: BattleSummary) => {
     if (summary.isEndless) {
@@ -372,7 +455,7 @@ export default function App() {
             />
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0b1019]/70 via-[#0b1019]/58 to-[#0b1019]/88" />
-          <TitleAmbientCanvas />
+          <TitleAmbientCanvas paused={Boolean(encyclopediaTab || showLeaderboard || showAudioSettings)} />
 
           {/* Top-right Audio Controls */}
           <div className="absolute top-3 right-3 sm:top-4 sm:right-5 z-20 flex items-center gap-1.5">
@@ -416,7 +499,7 @@ export default function App() {
             </p>
 
             <p className="text-sm [@media(max-height:500px)]:text-xs text-slate-200/95 mt-6 [@media(max-height:500px)]:mt-2.5 leading-relaxed max-w-lg drop-shadow">
-              部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与三路战场机关，横跨三章十五关迎战三大元素主宰。
+              部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与六路战场机关，横跨三章十五关迎战三大元素主宰。
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 mt-8 [@media(max-height:500px)]:mt-4">
@@ -437,12 +520,43 @@ export default function App() {
                 <InfinityIcon className="w-4 h-4" />
                 边境无尽裂隙
               </button>
+              {(() => {
+                const upgradableCount = OPERATORS.filter((op) => {
+                  const lv = save.operatorLevels[op.id] ?? 1;
+                  if (lv >= MAX_OPERATOR_LEVEL) return false;
+                  const c = getUpgradeCost(lv);
+                  return (
+                    (save.gold >= c.gold && save.xp >= c.xp && save.shards >= c.shards) ||
+                    save.shards >= getShardTrainCost(lv)
+                  );
+                }).length;
+                return (
+                  <button
+                    onClick={() => {
+                      sound.playSelect();
+                      setEncyclopediaTab('operators');
+                    }}
+                    className="relative inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-emerald-600/85 border border-emerald-400/55 text-white font-semibold text-xs sm:text-sm rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>干员升级</span>
+                    {upgradableCount > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-amber-400 text-slate-950 rounded leading-none">
+                        {upgradableCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
               <button
-                onClick={() => setEncyclopediaTab('enemies')}
+                onClick={() => {
+                  sound.playSelect();
+                  setEncyclopediaTab('enemies');
+                }}
                 className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-slate-800/90 border border-slate-700 text-slate-100 font-medium text-xs sm:text-sm rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap"
               >
                 <BookOpen className="w-4 h-4" />
-                干员与图鉴
+                怪物图鉴
               </button>
               <button
                 onClick={() => setEncyclopediaTab('profile')}
@@ -466,7 +580,7 @@ export default function App() {
             <div className="mt-8 [@media(max-height:500px)]:mt-3.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/90">
               <span>15 个章节关卡</span>
               <span aria-hidden="true">·</span>
-              <span>22 种像素元素怪兽</span>
+              <span>25 种像素元素怪兽</span>
               <span aria-hidden="true">·</span>
               <span>7 类战场机关</span>
               <span aria-hidden="true">·</span>
@@ -526,6 +640,7 @@ export default function App() {
           onBossPresenceChange={setBattleHasBoss}
           onOpenEncyclopedia={(tab) => setEncyclopediaTab(tab ?? 'reactions')}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
+          onOfflineSaveRejected={(offline) => setOfflineSaveBlocked(offline)}
         />
       )}
 
@@ -564,12 +679,32 @@ export default function App() {
         />
       )}
 
+      {/* Offline Save Guard Notice (non-flashing dark bar) */}
+      {(!online || offlineSaveBlocked) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[95] flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#1c1419]/96 border border-amber-500/65 text-amber-200 text-xs shadow-xl max-w-[92vw]"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="truncate">当前处于断网状态，无法存档，请恢复网络后再保存进度</span>
+          <button
+            type="button"
+            onClick={() => setOfflineSaveBlocked(false)}
+            className="text-slate-400 hover:text-white p-0.5 shrink-0"
+            aria-label="关闭断网提示"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Portrait Mobile Orientation Guide (per Section 11) */}
       <div className="landscape-hint fixed inset-0 z-[100] flex-col items-center justify-center gap-4 bg-[#0b111a]/96 p-6 text-center">
         <RotateCw className="w-10 h-10 text-amber-400" style={{ animation: 'portrait-alert 2s infinite' }} />
         <h2 className="text-lg font-bold text-slate-100">请横屏游玩</h2>
         <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-          《元素防线》采用 16:9 横屏三路战场设计，旋转设备至横屏可获得最佳部署视野与触控热区。
+          《元素防线》采用 16:9 横屏六路战场设计，旋转设备至横屏可获得最佳部署视野与触控热区。
         </p>
       </div>
     </div>

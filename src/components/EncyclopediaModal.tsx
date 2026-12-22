@@ -1,16 +1,18 @@
-import { useState } from 'react';
-import { X, ArrowUpCircle, Gem, Check } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { X, ArrowUpCircle, Gem, Check, Sparkles } from 'lucide-react';
 import {
   ELEMENT_META,
   ELEMENTAL_RESONANCES,
   ENDLESS_MILESTONES,
   ENEMIES,
+  MAX_OPERATOR_LEVEL,
   OPERATORS,
   OPERATOR_BY_ID,
   REACTION_LIST,
   TACTICAL_BONDS,
   getMilestoneProgress,
   getScaledOperatorStats,
+  getShardTrainCost,
   getUpgradeCost,
 } from '../game/data';
 import { AuraElement, EnemyArchetype, MilestoneTier, SaveProgress } from '../game/types';
@@ -24,7 +26,7 @@ export type EncyclopediaTab = 'operators' | 'bonds' | 'reactions' | 'enemies' | 
 interface EncyclopediaModalProps {
   save: SaveProgress;
   initialTab?: EncyclopediaTab;
-  onUpgradeOperator?: (opId: string) => void;
+  onUpgradeOperator?: (opId: string, mode?: 'normal' | 'shard') => void;
   onEquipTitle?: (title: string | null) => void;
   onExchangeCrystals?: () => void;
   onClose: () => void;
@@ -55,6 +57,9 @@ const ENEMY_ORDER: EnemyArchetype[] = [
   'pyro_imp',
   'hydro_siren',
   'anemo_harpy',
+  'sky_scout',
+  'frost_gargoyle',
+  'pyro_drake',
   'geo_sentinel',
   'ember_knight',
   'boss_molten',
@@ -65,7 +70,7 @@ const ENEMY_ORDER: EnemyArchetype[] = [
 type EnemyFilter = 'all' | 'boss' | AuraElement;
 
 const ENEMY_FILTERS: Array<{ id: EnemyFilter; label: string }> = [
-  { id: 'all', label: '全部 (22)' },
+  { id: 'all', label: '全部 (25)' },
   { id: 'pyro', label: '火' },
   { id: 'hydro', label: '水' },
   { id: 'cryo', label: '冰' },
@@ -87,6 +92,11 @@ export function EncyclopediaModal({
   const [enemyFilter, setEnemyFilter] = useState<EnemyFilter>('all');
   const [previewEnemyId, setPreviewEnemyId] = useState<EnemyArchetype | null>(null);
   const [selectedPair, setSelectedPair] = useState<[string, string]>(['chiyan', 'mingxian']);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   const unlockedCount = save.unlockedAchievements.length;
   const filteredEnemies = ENEMY_ORDER.filter((id) => {
     const en = ENEMIES[id];
@@ -167,9 +177,11 @@ export function EncyclopediaModal({
             <div className="hidden md:flex items-center gap-2 text-[11px] sm:text-xs text-slate-300 font-mono tabular-nums whitespace-nowrap">
               <span className="text-cyan-300">晶 {save.crystals}</span>
               <span className="text-slate-600">·</span>
-              <span>金 {save.gold}</span>
+              <span className="text-amber-300">金 {save.gold}</span>
               <span className="text-slate-600">·</span>
-              <span>经 {save.xp}</span>
+              <span className="text-emerald-300">经 {save.xp}</span>
+              <span className="text-slate-600">·</span>
+              <span className="text-purple-300">碎 {save.shards}</span>
             </div>
             <button
               onClick={onClose}
@@ -335,110 +347,244 @@ export function EncyclopediaModal({
             </div>
           )}
           {tab === 'operators' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5">
-              {OPERATORS.map((op) => {
-                const lv = save.operatorLevels[op.id] ?? 1;
-                const stats = getScaledOperatorStats(op, lv);
-                const cost = getUpgradeCost(lv);
-                const canUpgrade =
-                  Boolean(onUpgradeOperator) &&
-                  lv < 10 &&
-                  save.gold >= cost.gold &&
-                  save.xp >= cost.xp;
+            <div className="space-y-3">
+              {/* Always-visible resource bar for operator upgrades */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#101722] border border-slate-700/70 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                  <span className="text-amber-300 font-semibold">金币 {save.gold}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-emerald-300 font-semibold">经验 {save.xp}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-purple-300 font-semibold">碎片 {save.shards}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-cyan-300 font-semibold">晶石 {save.crystals}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">
+                    每升 1 级：生命/攻击 +7% · 防御/法抗 +5%（上限 Lv.{MAX_OPERATOR_LEVEL}）
+                  </span>
+                  {onExchangeCrystals && (
+                    <button
+                      onClick={onExchangeCrystals}
+                      disabled={save.crystals < 50}
+                      className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                        save.crystals >= 50
+                          ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                      title="消耗 50 晶石兑换 300 金币、180 经验与 1 碎片"
+                    >
+                      50晶石换补给
+                    </button>
+                  )}
+                </div>
+              </div>
 
-                return (
-                  <div
-                    key={op.id}
-                    className="flex flex-col gap-2 p-3 sm:p-3.5 bg-[#192331] border border-slate-700/60 rounded-lg"
-                  >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative pixel-pedestal flex items-center justify-center w-14 h-14 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-lg border border-slate-600/70 shrink-0">
-                          <PixelSprite kind="operator" id={op.id} size={46} altText={op.name} className="[@media(max-height:500px)]:!w-[40px] [@media(max-height:500px)]:!h-[40px]" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-slate-100 whitespace-nowrap">
-                              {op.name}
-                            </span>
-                            <ElementGlyph element={op.element} />
-                            <span className="text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap">
-                              Lv.{lv}
-                            </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5">
+                {OPERATORS.map((op) => {
+                  const lv = save.operatorLevels[op.id] ?? 1;
+                  const isMax = lv >= MAX_OPERATOR_LEVEL;
+                  const stats = getScaledOperatorStats(op, lv);
+                  const nextStats = isMax ? null : getScaledOperatorStats(op, lv + 1);
+                  const cost = getUpgradeCost(lv);
+                  const shardTrainCost = getShardTrainCost(lv);
+                  const canNormalUpgrade =
+                    Boolean(onUpgradeOperator) &&
+                    !isMax &&
+                    save.gold >= cost.gold &&
+                    save.xp >= cost.xp &&
+                    save.shards >= cost.shards;
+                  const canShardTrain =
+                    Boolean(onUpgradeOperator) && !isMax && save.shards >= shardTrainCost;
+
+                  const missingParts: string[] = [];
+                  if (save.gold < cost.gold) missingParts.push(`缺${cost.gold - save.gold}金`);
+                  if (save.xp < cost.xp) missingParts.push(`缺${cost.xp - save.xp}经`);
+                  if (cost.shards > 0 && save.shards < cost.shards) {
+                    missingParts.push(`缺${cost.shards - save.shards}碎`);
+                  }
+
+                  return (
+                    <div
+                      key={op.id}
+                      className="flex flex-col gap-2 p-3 sm:p-3.5 bg-[#192331] border border-slate-700/60 rounded-lg"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative pixel-pedestal flex items-center justify-center w-14 h-14 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-lg border border-slate-600/70 shrink-0">
+                            <PixelSprite
+                              kind="operator"
+                              id={op.id}
+                              size={46}
+                              altText={op.name}
+                              className="[@media(max-height:500px)]:!w-[40px] [@media(max-height:500px)]:!h-[40px]"
+                            />
                           </div>
-                          <div className="text-xs text-slate-400 truncate mt-0.5">
-                            {op.role} · 费用 {op.cost} · 阻挡 {op.block} · {op.rangeLabel}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-sm font-bold text-slate-100 whitespace-nowrap">
+                                {op.name}
+                              </span>
+                              <ElementGlyph element={op.element} />
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold tabular-nums whitespace-nowrap ${
+                                  isMax
+                                    ? 'bg-amber-500/20 text-amber-300'
+                                    : lv >= 10
+                                      ? 'bg-purple-500/20 text-purple-200'
+                                      : 'bg-slate-800 text-slate-200'
+                                }`}
+                              >
+                                Lv.{lv}/{MAX_OPERATOR_LEVEL}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {op.role} · {op.cost}费 · 冷却 {op.deployCd}s · 阻 {op.block} · {op.rangeLabel}
+                            </div>
+                            {/* Level progress bar */}
+                            <div className="w-28 h-1 bg-slate-800 rounded-full overflow-hidden mt-1.5">
+                              <div
+                                className="h-full transition-[width] duration-200"
+                                style={{
+                                  width: `${Math.round((lv / MAX_OPERATOR_LEVEL) * 100)}%`,
+                                  backgroundColor: op.accent,
+                                }}
+                              />
+                            </div>
                           </div>
                         </div>
+
+                        {onUpgradeOperator && (
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <button
+                              onClick={() => onUpgradeOperator(op.id, 'normal')}
+                              disabled={!canNormalUpgrade}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                                isMax
+                                  ? 'bg-slate-800 text-amber-300/80 cursor-default'
+                                  : canNormalUpgrade
+                                    ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                                    : 'bg-slate-800 text-slate-400 cursor-not-allowed'
+                              }`}
+                              title={
+                                isMax
+                                  ? '已达最高等级'
+                                  : missingParts.length > 0
+                                    ? missingParts.join(' · ')
+                                    : '升级干员属性'
+                              }
+                            >
+                              <ArrowUpCircle className="w-3.5 h-3.5" />
+                              {isMax
+                                ? '已满级'
+                                : `升级 (${cost.gold}金/${cost.xp}经${cost.shards > 0 ? `/${cost.shards}碎` : ''})`}
+                            </button>
+                            {!isMax && (
+                              <div className="flex items-center gap-1.5">
+                                {!canNormalUpgrade && missingParts.length > 0 && (
+                                  <span className="text-[10px] text-rose-300/85 font-mono">
+                                    {missingParts.join(' ')}
+                                  </span>
+                                )}
+                                {save.shards > 0 && (
+                                  <button
+                                    onClick={() => onUpgradeOperator(op.id, 'shard')}
+                                    disabled={!canShardTrain}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded border transition-colors whitespace-nowrap ${
+                                      canShardTrain
+                                        ? 'bg-purple-500/20 border-purple-400/50 text-purple-200 hover:bg-purple-500/35'
+                                        : 'bg-slate-800/70 border-slate-700 text-slate-500 cursor-not-allowed'
+                                    }`}
+                                    title="消耗碎片直接特训提升 1 级（免金币与经验）"
+                                  >
+                                    <Sparkles className="w-2.5 h-2.5" />
+                                    碎片特训 ({shardTrainCost}碎)
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      {onUpgradeOperator && (
-                        <button
-                          onClick={() => onUpgradeOperator(op.id)}
-                          disabled={!canUpgrade}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                            lv >= 10
-                              ? 'bg-slate-800 text-slate-500 cursor-default'
-                              : canUpgrade
-                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                              : 'bg-slate-800 text-slate-400 cursor-not-allowed'
-                          }`}
-                        >
-                          <ArrowUpCircle className="w-3.5 h-3.5" />
-                          {lv >= 10 ? '已满级' : `升级 (${cost.gold}金/${cost.xp}经)`}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-2 py-2 border-y border-slate-700/50 text-center font-mono tabular-nums">
-                      <div>
-                        <div className="text-[10px] text-slate-400">生命</div>
-                        <div className="text-xs font-semibold text-slate-100">{stats.hp}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">攻击</div>
-                        <div className="text-xs font-semibold text-slate-100">{stats.atk}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">防御</div>
-                        <div className="text-xs font-semibold text-slate-100">{stats.def}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">法抗</div>
-                        <div className="text-xs font-semibold text-slate-100">{stats.res}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">攻速</div>
-                        <div className="text-xs font-semibold text-slate-100">{op.atkSpeed.toFixed(1)}/s</div>
-                      </div>
-                    </div>
-
-                    <div className="text-xs text-slate-300 leading-relaxed">
-                      <span className="font-semibold text-slate-100">{op.skillName}：</span>
-                      {op.skillDesc}
-                      <span className="text-slate-500 ml-1 font-mono tabular-nums">
-                        （冷却 {op.skillCd}s）
-                      </span>
-                    </div>
-
-                    {(() => {
-                      const linkedBonds = TACTICAL_BONDS.filter((b) => b.members.includes(op.id));
-                      const res = ELEMENTAL_RESONANCES.find((r) => r.element === op.element);
-                      if (linkedBonds.length === 0 && !res) return null;
-                      return (
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-amber-300/90 pt-1.5 border-t border-slate-800/80">
-                          {res && <span>共鸣：{res.name}</span>}
-                          {linkedBonds.length > 0 && (
-                            <span className="text-purple-300">
-                              羁绊：{linkedBonds.map((b) => b.name).join(' · ')}
-                            </span>
-                          )}
+                      <div className="grid grid-cols-5 gap-1.5 py-1.5 border-y border-slate-700/50 text-center font-mono tabular-nums">
+                        <div>
+                          <div className="text-[10px] text-slate-400">生命</div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {stats.hp}
+                            {nextStats && (
+                              <span className="text-[10px] text-emerald-400 ml-0.5">
+                                +{nextStats.hp - stats.hp}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      );
-                    })()}
-                  </div>
-                );
-              })}
+                        <div>
+                          <div className="text-[10px] text-slate-400">攻击</div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {stats.atk}
+                            {nextStats && (
+                              <span className="text-[10px] text-emerald-400 ml-0.5">
+                                +{nextStats.atk - stats.atk}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">防御</div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {stats.def}
+                            {nextStats && (
+                              <span className="text-[10px] text-emerald-400 ml-0.5">
+                                +{nextStats.def - stats.def}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">法抗</div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {stats.res}
+                            {nextStats && (
+                              <span className="text-[10px] text-emerald-400 ml-0.5">
+                                +{nextStats.res - stats.res}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">攻速</div>
+                          <div className="text-xs font-semibold text-slate-100">{op.atkSpeed.toFixed(1)}/s</div>
+                        </div>
+                      </div>
+
+                      <div className="text-xs text-slate-300 leading-relaxed">
+                        <span className="font-semibold text-slate-100">{op.skillName}：</span>
+                        {op.skillDesc}
+                        <span className="text-slate-500 ml-1 font-mono tabular-nums">
+                          （冷却 {op.skillCd}s）
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const linkedBonds = TACTICAL_BONDS.filter((b) => b.members.includes(op.id));
+                        const res = ELEMENTAL_RESONANCES.find((r) => r.element === op.element);
+                        if (linkedBonds.length === 0 && !res) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-amber-300/90 pt-1.5 border-t border-slate-800/80">
+                            {res && <span>共鸣：{res.name}</span>}
+                            {linkedBonds.length > 0 && (
+                              <span className="text-purple-300">
+                                羁绊：{linkedBonds.map((b) => b.name).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -800,6 +946,7 @@ export function EncyclopediaModal({
                           )}
                           <span className="text-xs text-slate-400">
                             {en.category}
+                            {en.isFlying ? ' · 飞行(不可阻挡)' : ''}
                             {en.isBoss ? ' · 领主首领' : en.isElite ? ' · 精英单位' : ''}
                           </span>
                         </div>
@@ -875,14 +1022,13 @@ export function EncyclopediaModal({
                         className="relative pixel-pedestal flex flex-col items-center justify-center rounded-lg border shrink-0 w-[86px] min-h-[86px] sm:w-[98px] sm:min-h-[98px] [@media(max-height:500px)]:w-[78px] [@media(max-height:500px)]:min-h-[78px]"
                         style={{
                           borderColor: `${accent}66`,
-                          boxShadow: `inset 0 0 18px ${accent}1a`,
                         }}
                       >
                         <PixelSprite
                           kind="enemy"
                           id={id}
                           size={en.isBoss ? 80 : 68}
-                          animate
+                          animate={isPreview}
                           altText={en.name}
                           className="[@media(max-height:500px)]:!w-[62px] [@media(max-height:500px)]:!h-[62px]"
                         />
@@ -903,6 +1049,7 @@ export function EncyclopediaModal({
                             </div>
                             <div className="text-[11px] text-slate-400 leading-tight mt-0.5">
                               {en.category}
+                              {en.isFlying ? ' · 飞行' : ''}
                               {en.isBoss ? ' · 首领' : en.isElite ? ' · 精英' : ''}
                             </div>
                           </div>

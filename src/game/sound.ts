@@ -256,20 +256,21 @@ class SoundEngine {
     if (this.bgmTimer !== null) return;
     if (typeof window === 'undefined' || (typeof document !== 'undefined' && document.hidden)) return;
     if (!this.isBgmAudible()) return;
-    const pat = BGM_PATTERNS[this.bgmScene];
-    this.bgmTimer = window.setInterval(() => {
+    const tick = () => {
+      this.bgmTimer = null;
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (!this.isBgmAudible()) {
-        this.stopBgmLoop();
-        return;
-      }
+      if (!this.isBgmAudible()) return;
       this.playBgmStep();
-    }, pat.stepMs);
+      const pat = BGM_PATTERNS[this.bgmScene];
+      this.bgmTimer = window.setTimeout(tick, pat.stepMs);
+    };
+    const pat = BGM_PATTERNS[this.bgmScene];
+    this.bgmTimer = window.setTimeout(tick, pat.stepMs);
   }
 
   private stopBgmLoop() {
     if (this.bgmTimer !== null) {
-      window.clearInterval(this.bgmTimer);
+      window.clearTimeout(this.bgmTimer);
       this.bgmTimer = null;
     }
   }

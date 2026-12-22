@@ -78,6 +78,7 @@ interface BattleViewProps {
   onOpenLeaderboard?: () => void;
   initialSnapshot?: SerializedBattleState | null;
   onConsumeSnapshot?: () => void;
+  onOfflineSaveRejected?: (offline: boolean) => void;
 }
 
 const RARITY_LABELS: Record<EndlessBuffRarity, { text: string; color: string; border: string }> = {
@@ -102,6 +103,7 @@ export function BattleView({
   onOpenLeaderboard,
   initialSnapshot,
   onConsumeSnapshot,
+  onOfflineSaveRejected,
 }: BattleViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -124,11 +126,13 @@ export function BattleView({
   const [showBuffList, setShowBuffList] = useState(false);
   const [showHotkeys, setShowHotkeys] = useState(false);
   const [showSynergies, setShowSynergies] = useState(false);
-  const [arenaBgFailed, setArenaBgFailed] = useState(false);
   const [recoveredRun, setRecoveredRun] = useState(false);
+  const needsRedrawRef = useRef(true);
+  const deferredSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     deployingRef.current = deployingDefId;
+    needsRedrawRef.current = true;
   }, [deployingDefId]);
 
   const levelsRef = useRef(save.operatorLevels);
@@ -143,15 +147,37 @@ export function BattleView({
     finishCbRef.current = onBattleFinish;
   }, [onBattleFinish]);
 
+  const offlineCbRef = useRef(onOfflineSaveRejected);
+  useEffect(() => {
+    offlineCbRef.current = onOfflineSaveRejected;
+  }, [onOfflineSaveRejected]);
+
   const persistCurrentBattle = useCallback(() => {
+    if (deferredSaveTimerRef.current !== null) {
+      window.clearTimeout(deferredSaveTimerRef.current);
+      deferredSaveTimerRef.current = null;
+    }
     const eng = engineRef.current;
     if (!eng || skipAutosaveRef.current) return;
     if (eng.phase === 'VICTORY' || eng.phase === 'DEFEAT') {
       clearActiveBattle();
       return;
     }
-    saveActiveBattle(eng.serializeSnapshot());
+    const res = saveActiveBattle(eng.serializeSnapshot());
+    if (!res.ok && res.reason === 'offline') {
+      offlineCbRef.current?.(true);
+    } else if (res.ok) {
+      offlineCbRef.current?.(false);
+    }
   }, []);
+
+  const scheduleDeferredBattleSave = useCallback(() => {
+    if (skipAutosaveRef.current || deferredSaveTimerRef.current !== null) return;
+    deferredSaveTimerRef.current = window.setTimeout(() => {
+      deferredSaveTimerRef.current = null;
+      persistCurrentBattle();
+    }, 60);
+  }, [persistCurrentBattle]);
 
   const initEngine = useCallback((useSnapshot?: SerializedBattleState | null) => {
     finishReportedRef.current = false;
@@ -176,7 +202,12 @@ export function BattleView({
     if (didRestore) {
       consumeSnapRef.current?.();
     } else {
-      saveActiveBattle(engine.serializeSnapshot());
+      const res = saveActiveBattle(engine.serializeSnapshot());
+      if (!res.ok && res.reason === 'offline') {
+        offlineCbRef.current?.(true);
+      } else if (res.ok) {
+        offlineCbRef.current?.(false);
+      }
     }
   }, [stage]);
 
@@ -186,50 +217,86 @@ export function BattleView({
     initEngine(snap);
   }, [initEngine]);
 
-  // Persist snapshot whenever page hides or unloads
+  // Persist snapshot strictly when leaving/hiding the page (never on becoming visible)
   useEffect(() => {
-    const handleHide = () => {
+    const handleUnload = () => {
       persistCurrentBattle();
     };
-    window.addEventListener('pagehide', handleHide);
-    window.addEventListener('beforeunload', handleHide);
-    document.addEventListener('visibilitychange', handleHide);
+    const handleVisibilitySave = () => {
+      if (document.visibilityState === 'hidden') {
+        persistCurrentBattle();
+      }
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    document.addEventListener('visibilitychange', handleVisibilitySave);
     return () => {
-      window.removeEventListener('pagehide', handleHide);
-      window.removeEventListener('beforeunload', handleHide);
-      document.removeEventListener('visibilitychange', handleHide);
+      if (deferredSaveTimerRef.current !== null) {
+        window.clearTimeout(deferredSaveTimerRef.current);
+        deferredSaveTimerRef.current = null;
+      }
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      document.removeEventListener('visibilitychange', handleVisibilitySave);
     };
   }, [persistCurrentBattle]);
 
-  // Main animation loop (fixed-safe dt + throttled React HUD snapshots + error guard + low-overhead autosave)
+  // Main animation loop (fixed-safe dt + throttled React HUD + opaque canvas + off-loop deferred autosave)
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
     let hudTimer = 0;
     let saveTimer = 0;
+    let lastSavedWave = -1;
     let loggedLoopError = false;
     let lastRenderedPhase: string | null = null;
-    let forceRedraw = true;
+    needsRedrawRef.current = true;
+
+    const drawNow = (now: number) => {
+      const engine = engineRef.current;
+      const canvas = canvasRef.current;
+      if (!engine || !canvas) return;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return;
+      const dpr = canvas.width / Math.max(1, layoutRef.current.width);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const hover =
+        hoverCellRef.current && deployingRef.current
+          ? {
+              row: hoverCellRef.current.row,
+              col: hoverCellRef.current.col,
+              deployingDefId: deployingRef.current,
+            }
+          : null;
+      renderBattlefield(ctx, engine, layoutRef.current, hover, now / 1000);
+      ctx.restore();
+      needsRedrawRef.current = false;
+      lastRenderedPhase = engine.phase;
+    };
 
     const resizeCanvas = () => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
       if (!canvas || !container) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.max(320, container.clientWidth);
       const h = Math.max(200, container.clientHeight);
+      const maxDpr = h < 500 ? 1 : 1.25;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
       layoutRef.current = computeBoardLayout(w, h);
-      forceRedraw = true;
+      needsRedrawRef.current = true;
+      // Draw immediately on resize/mount so there is never a blank white paint frame
+      drawNow(performance.now());
     };
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         lastTime = performance.now();
-        forceRedraw = true;
+        needsRedrawRef.current = true;
       }
     };
 
@@ -251,45 +318,29 @@ export function BattleView({
           }
 
           const shouldRender =
-            forceRedraw ||
+            needsRedrawRef.current ||
             engine.phase === 'PLAYING' ||
-            engine.phase !== lastRenderedPhase ||
-            Boolean(deployingRef.current);
+            engine.phase !== lastRenderedPhase;
 
           if (shouldRender) {
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              const dpr = canvas.width / Math.max(1, layoutRef.current.width);
-              ctx.save();
-              ctx.scale(dpr, dpr);
-              const hover =
-                hoverCellRef.current && deployingRef.current
-                  ? {
-                      row: hoverCellRef.current.row,
-                      col: hoverCellRef.current.col,
-                      deployingDefId: deployingRef.current,
-                    }
-                  : null;
-              renderBattlefield(ctx, engine, layoutRef.current, hover, now / 1000);
-              ctx.restore();
-              forceRedraw = false;
-              lastRenderedPhase = engine.phase;
-            }
+            drawNow(now);
           }
 
           if (engine.phase === 'PLAYING') {
             hudTimer += dt;
-            if (hudTimer >= 0.14) {
+            if (hudTimer >= 0.24) {
               hudTimer = 0;
               setHud(engine.getHudSnapshot());
             }
 
+            if (lastSavedWave < 0) {
+              lastSavedWave = engine.waveCurrent;
+            }
             saveTimer += dt;
-            if (saveTimer >= 4.5) {
+            if (engine.waveCurrent > lastSavedWave || saveTimer >= 20) {
+              lastSavedWave = engine.waveCurrent;
               saveTimer = 0;
-              if (!skipAutosaveRef.current) {
-                saveActiveBattle(engine.serializeSnapshot());
-              }
+              scheduleDeferredBattleSave();
             }
           }
         } catch (err) {
@@ -309,9 +360,10 @@ export function BattleView({
       window.removeEventListener('resize', resizeCanvas);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [scheduleDeferredBattleSave]);
 
   const syncHud = () => {
+    needsRedrawRef.current = true;
     if (engineRef.current) setHud(engineRef.current.getHudSnapshot());
   };
 
@@ -472,11 +524,23 @@ export function BattleView({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    hoverCellRef.current = getCellFromClient(e.clientX, e.clientY);
+    const next = getCellFromClient(e.clientX, e.clientY);
+    const prev = hoverCellRef.current;
+    if (next?.row !== prev?.row || next?.col !== prev?.col) {
+      hoverCellRef.current = next;
+      if (deployingRef.current) {
+        needsRedrawRef.current = true;
+      }
+    }
   };
 
   const handleCanvasPointerLeave = () => {
-    if (!isDraggingCard) hoverCellRef.current = null;
+    if (!isDraggingCard && hoverCellRef.current !== null) {
+      hoverCellRef.current = null;
+      if (deployingRef.current) {
+        needsRedrawRef.current = true;
+      }
+    }
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -494,7 +558,7 @@ export function BattleView({
         setDeployingDefId(null);
         setShowTip(false);
         syncHud();
-        persistCurrentBattle();
+        scheduleDeferredBattleSave();
       }
       return;
     }
@@ -518,14 +582,17 @@ export function BattleView({
       }
     }
 
-    // Check enemy hit test
+    // Check enemy hit test (include airborne vertical offset for flying monsters)
     let foundEnemy = null;
-    let bestDist = 42;
+    let bestDist = 46;
     for (const en of eng.enemies) {
+      const eDef = ENEMIES[en.defId];
+      const baseScale = Math.min(layout.tileW, layout.tileH);
+      const flyLift = eDef.isFlying ? -Math.round(baseScale * 0.24) : 0;
       const ex = layout.gridX + en.x * layout.tileW;
-      const ey = layout.gridY + (en.row + 0.5 + en.yOffset) * layout.tileH;
+      const ey = layout.gridY + (en.row + 0.5 + en.yOffset) * layout.tileH + flyLift;
       const d = Math.hypot(px - ex, py - ey);
-      const hitRad = Math.max(28, ENEMIES[en.defId].radius * Math.min(layout.tileW, layout.tileH) * 1.15);
+      const hitRad = Math.max(28, eDef.radius * baseScale * 1.2);
       if (d < hitRad && d < bestDist) {
         bestDist = d;
         foundEnemy = en;
@@ -548,7 +615,12 @@ export function BattleView({
     if (!isDraggingCard) return;
 
     const onMove = (e: PointerEvent) => {
-      hoverCellRef.current = getCellFromClient(e.clientX, e.clientY);
+      const next = getCellFromClient(e.clientX, e.clientY);
+      const prev = hoverCellRef.current;
+      if (next?.row !== prev?.row || next?.col !== prev?.col) {
+        hoverCellRef.current = next;
+        needsRedrawRef.current = true;
+      }
     };
 
     const onUp = (e: PointerEvent) => {
@@ -560,7 +632,7 @@ export function BattleView({
           setDeployingDefId(null);
           setShowTip(false);
           syncHud();
-          persistCurrentBattle();
+          scheduleDeferredBattleSave();
         }
       }
       setIsDraggingCard(false);
@@ -574,7 +646,7 @@ export function BattleView({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [isDraggingCard, persistCurrentBattle]);
+  }, [isDraggingCard, scheduleDeferredBattleSave]);
 
   const handleCardPointerDown = (opId: string) => {
     const eng = engineRef.current;
@@ -751,18 +823,9 @@ export function BattleView({
 
       {/* Main Battlefield Canvas Wrapper */}
       <div ref={containerRef} className="relative flex-1 w-full min-h-0 overflow-hidden bg-[#0e141c]">
-        {!arenaBgFailed && (
-          <img
-            src="/src/assets/images/battle_arena_bg_1797853464176.jpg"
-            alt="元素防线战场框架"
-            referrerPolicy="no-referrer"
-            onError={() => setArenaBgFailed(true)}
-            className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-center opacity-70"
-          />
-        )}
         <canvas
           ref={canvasRef}
-          className="relative z-10 block w-full h-full touch-none"
+          className="relative z-10 block w-full h-full touch-none bg-[#0e141c]"
           onPointerMove={handleCanvasPointerMove}
           onPointerLeave={handleCanvasPointerLeave}
           onPointerDown={handleCanvasPointerDown}
@@ -855,13 +918,25 @@ export function BattleView({
               </button>
             </div>
 
-            {(hud.selectedOp.tileBonusLabel || hud.selectedOp.chilled) && (
+            {(hud.selectedOp.tileBonusLabel || hud.selectedOp.chilled || hud.selectedOp.envStatus) && (
               <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px]">
                 {hud.selectedOp.tileBonusLabel && (
                   <span className="text-sky-300 font-medium">地块：{hud.selectedOp.tileBonusLabel}</span>
                 )}
                 {hud.selectedOp.chilled && (
                   <span className="text-cyan-300 font-medium">冰霜减速 -25%</span>
+                )}
+                {hud.selectedOp.envStatus === 'cold_sheltered' && (
+                  <span className="text-amber-300 font-medium">赤焰暖域庇护 · 免疫严寒</span>
+                )}
+                {hud.selectedOp.envStatus === 'cold_dot' && (
+                  <span className="text-cyan-300 font-semibold">严寒失温 · 每秒 -1 生命</span>
+                )}
+                {hud.selectedOp.envStatus === 'heat_sheltered' && (
+                  <span className="text-cyan-300 font-medium">霜语清凉庇护 · 免疫炽热</span>
+                )}
+                {hud.selectedOp.envStatus === 'heat_dot' && (
+                  <span className="text-orange-300 font-semibold">炽热灼伤 · 每秒 -1 生命</span>
                 )}
               </div>
             )}
@@ -973,6 +1048,7 @@ export function BattleView({
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {hud.selectedEnemy.category}
+                    {hud.selectedEnemy.isFlying ? ' · 飞行(不可阻挡)' : ''}
                     {hud.selectedEnemy.element
                       ? ` · ${ELEMENT_META[hud.selectedEnemy.element].label}属性`
                       : ''}
@@ -1080,6 +1156,24 @@ export function BattleView({
                   </button>
                 );
               })()}
+
+              {hud.chapterEnvRule === 'cold' && (
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0d1c2b]/92 border border-cyan-400/50 text-[11px] font-medium text-cyan-200 whitespace-nowrap"
+                  title="第二章极寒规则：非赤焰干员需部署在任意赤焰周围 3×3 范围内，否则每秒受到 1 点寒冷伤害"
+                >
+                  <span>极寒 · 围绕赤焰3×3部署</span>
+                </div>
+              )}
+
+              {hud.chapterEnvRule === 'heat' && (
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#261412]/92 border border-orange-400/55 text-[11px] font-medium text-orange-200 whitespace-nowrap"
+                  title="第三章炽热规则：非霜语干员需部署在任意霜语周围 3×3 范围内，否则每秒受到 1 点炽热伤害"
+                >
+                  <span>炽热 · 围绕霜语3×3部署</span>
+                </div>
+              )}
 
               {hud.isEndless && hud.activeBuffs.length > 0 && (
                 <button
@@ -1459,11 +1553,11 @@ export function BattleView({
                   )}
                 </div>
 
-                {/* Redeploy cooldown overlay */}
+                {/* Deploy / redeploy cooldown overlay */}
                 {redeployLeft > 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/72 rounded-lg font-mono tabular-nums">
                     <span className="text-xs sm:text-sm font-bold text-slate-100">{Math.ceil(redeployLeft)}s</span>
-                    <span className="text-[8.5px] sm:text-[9px] text-slate-300">再部署</span>
+                    <span className="text-[8.5px] sm:text-[9px] text-slate-300">冷却中</span>
                   </div>
                 )}
               </button>

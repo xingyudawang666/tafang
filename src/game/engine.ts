@@ -19,7 +19,6 @@ import {
   TILE_FEATURE_META,
   computeActiveSynergies,
   generateEndlessWave,
-  getOperatorRangeTiles,
   getScaledOperatorStats,
   rollEndlessBuffChoices,
 } from './data';
@@ -340,7 +339,7 @@ export class GameEngine {
         const tx = anchor ? anchor.col + 0.5 : 4.0;
         const ty = anchor ? Math.max(0.25, anchor.row - 0.15) : 0.85;
         this.addText(tx, ty, `激活 ${label}`, '#FDE047', 1.05, true);
-        this.spawnRing(tx, anchor ? anchor.row + 0.5 : 1.5, 1.35, '#FACC15', 0.55, 3, {
+        this.spawnRing(tx, anchor ? anchor.row + 0.5 : GRID_ROWS / 2, 1.35, '#FACC15', 0.55, 3, {
           additive: true,
           dashed: true,
         });
@@ -416,7 +415,7 @@ export class GameEngine {
     if (this.phase !== 'PLAYING') return { ok: false, reason: '暂停中' };
     if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) return { ok: false, reason: '超出战场' };
     if (this.stage.blockedCells?.some((b) => b.row === row && b.col === col)) {
-      return { ok: false, reason: '地形阻挡' };
+      return { ok: false, reason: '裂谷禁部署' };
     }
     if ((this.redeployCds[defId] ?? 0) > 0) {
       return { ok: false, reason: `冷却 ${Math.ceil(this.redeployCds[defId])}s` };
@@ -440,6 +439,7 @@ export class GameEngine {
     const skillCdMax = Math.max(4, def.skillCd * this.buffMods.skillCdMult);
 
     this.dp = Math.max(0, this.dp - def.cost);
+    this.redeployCds[defId] = Math.max(this.redeployCds[defId] ?? 0, def.deployCd);
 
     const op: ActiveOperator = {
       uid: this.nextUid(),
@@ -474,6 +474,7 @@ export class GameEngine {
       targetX: col + 1.2,
       targetY: row,
       hasTarget: false,
+      envDotTimer: 0,
     };
 
     this.operators.push(op);
@@ -549,10 +550,9 @@ export class GameEngine {
         break;
       }
       case 'shuangyu': {
-        const rangeXMax = Math.min(GRID_COLS, op.col + 3.8);
-        this.spawnRing(op.col + 2.0, op.row + 0.5, 2.1, '#67E8F9', 0.55, 3);
+        this.spawnRing(GRID_COLS / 2, op.row + 0.5, 3.6, '#67E8F9', 0.55, 3);
         for (const e of [...this.enemies]) {
-          if (e.x >= op.col - 0.3 && e.x <= rangeXMax && Math.abs(e.row - op.row) <= 1.05) {
+          if (e.row === op.row && e.x >= -0.25 && e.x <= GRID_COLS + 0.25) {
             const wasWet = this.hasAura(e, 'hydro');
             this.applyHitToEnemy(e, op.atk * 1.65, 'magic', 'cryo', op);
             if (e.hp > 0 && (wasWet || Math.random() < 0.65)) {
@@ -566,14 +566,13 @@ export class GameEngine {
       }
       case 'mingxian': {
         const targets = this.enemies
-          .filter((e) => e.x >= op.col - 0.2 && e.x <= op.col + 5.2 && Math.abs(e.row - op.row) <= 1.2)
+          .filter((e) => e.row === op.row && e.x >= -0.25 && e.x <= GRID_COLS + 0.25)
           .sort((a, b) => a.x - b.x)
-          .slice(0, 3);
+          .slice(0, 4);
         if (targets.length === 0) {
-          // Even if no immediate target, zap forward
-          this.spawnArc(op.col + 0.6, op.row + 0.5, Math.min(GRID_COLS, op.col + 3.5), op.row + 0.5, '#C084FC', 3);
+          this.spawnArc(0.2, op.row + 0.5, GRID_COLS - 0.2, op.row + 0.5, '#C084FC', 3);
         } else {
-          let prevX = op.col + 0.65;
+          let prevX = op.col + 0.55;
           let prevY = op.row + 0.5;
           for (const t of targets) {
             this.spawnArc(prevX, prevY, t.x, t.row + 0.5, '#D8B4FE', 3.5);
@@ -767,6 +766,7 @@ export class GameEngine {
       row: Math.max(0, Math.min(GRID_ROWS - 1, lane)),
       x: customX ?? GRID_COLS + 0.45,
       yOffset: def.isBoss ? 0 : (Math.random() - 0.5) * 0.2,
+      driftDir: def.isFlying || def.id === 'runner' || def.id === 'wraith' ? (Math.random() < 0.5 ? 1 : -1) : 0,
       hp: maxHp,
       maxHp,
       shield: maxShield,
@@ -910,7 +910,9 @@ export class GameEngine {
         }
       } else if (tf.type === 'hazard_mine') {
         if (cd <= 0) {
-          const trigger = this.enemies.find((e) => Math.hypot(e.x - cx, e.row - tf.row) <= 0.62);
+          const trigger = this.enemies.find(
+            (e) => !ENEMIES[e.defId].isFlying && Math.hypot(e.x - cx, e.row - tf.row) <= 0.62
+          );
           if (trigger) {
             cd = 10.0;
             this.screenShake = Math.max(this.screenShake, 7);
@@ -918,7 +920,7 @@ export class GameEngine {
             this.addText(cx, cy - 0.25, '雷区引爆!', '#FCA5A5', 0.95, true);
             sound.playReaction('overload');
             for (const e of [...this.enemies]) {
-              if (Math.hypot(e.x - cx, e.row - tf.row) <= 1.3) {
+              if (!ENEMIES[e.defId].isFlying && Math.hypot(e.x - cx, e.row - tf.row) <= 1.3) {
                 e.staggerLeft = Math.max(e.staggerLeft, 0.7);
                 if (e.phaseLeft && e.phaseLeft > 0) e.phaseLeft = 0;
                 this.dealRawEnemyDamage(e, 260, 'magic', '#FCA5A5', true);
@@ -956,7 +958,7 @@ export class GameEngine {
     } else if (hazard.type === 'frost_snap') {
       this.waveBanner = `环境机制 · ${hazard.label}降临全场`;
       this.waveBannerTimer = 2.6;
-      this.spawnRing(4.0, 1.5, 4.8, '#67E8F9', 0.7, 3);
+      this.spawnRing(4.0, GRID_ROWS / 2, 5.2, '#67E8F9', 0.7, 3);
       for (const e of [...this.enemies]) {
         e.slowAfterFreezeLeft = Math.max(e.slowAfterFreezeLeft, 2.5);
         this.applyAuraOrReaction(e, 'cryo', 100);
@@ -1008,6 +1010,7 @@ export class GameEngine {
           !blocker ||
           blocker.hp <= 0 ||
           def.isBoss ||
+          def.isFlying ||
           blocker.row !== e.row ||
           Math.abs(e.x - (blocker.col + 0.55)) > 0.72
         ) {
@@ -1024,13 +1027,16 @@ export class GameEngine {
       }
     }
 
-    // Assign unblocked enemies to operators with spare block capacity
-    const sortedEnemies = [...this.enemies].sort((a, b) => a.x - b.x);
-    for (const e of sortedEnemies) {
+    // Assign unblocked enemies to operators with spare block capacity (sort in-place by x)
+    if (this.enemies.length > 1) {
+      this.enemies.sort((a, b) => a.x - b.x);
+    }
+    for (const e of this.enemies) {
       if (e.blockedByUid !== null) continue;
       if (e.knockbackVel > 0.4) continue;
       if (e.phaseLeft && e.phaseLeft > 0) continue; // wraith phasing bypasses block
       const eDef = ENEMIES[e.defId];
+      if (eDef.isFlying) continue; // flying monsters cannot be blocked
       for (const op of this.operators) {
         if (op.row !== e.row) continue;
         const list = blockedCount.get(op.uid)!;
@@ -1050,6 +1056,29 @@ export class GameEngine {
     }
   }
 
+  getChapterEnvRule(): 'cold' | 'heat' | null {
+    if (this.stage.chapter === 2) return 'cold';
+    if (this.stage.chapter === 3) return 'heat';
+    return null;
+  }
+
+  getOperatorEnvStatus(op: ActiveOperator): 'cold_dot' | 'heat_dot' | 'cold_sheltered' | 'heat_sheltered' | null {
+    const rule = this.getChapterEnvRule();
+    if (!rule) return null;
+    if (rule === 'cold') {
+      if (op.defId === 'chiyan') return 'cold_sheltered';
+      const sheltered = this.operators.some(
+        (other) => other.defId === 'chiyan' && Math.abs(other.row - op.row) <= 1 && Math.abs(other.col - op.col) <= 1
+      );
+      return sheltered ? 'cold_sheltered' : 'cold_dot';
+    }
+    if (op.defId === 'shuangyu') return 'heat_sheltered';
+    const sheltered = this.operators.some(
+      (other) => other.defId === 'shuangyu' && Math.abs(other.row - op.row) <= 1 && Math.abs(other.col - op.col) <= 1
+    );
+    return sheltered ? 'heat_sheltered' : 'heat_dot';
+  }
+
   private getEffectiveBlock(op: ActiveOperator): number {
     if (op.defId === 'panshi' && op.skillActiveLeft > 0) return op.block + 1;
     return op.block;
@@ -1059,6 +1088,30 @@ export class GameEngine {
     for (let i = this.operators.length - 1; i >= 0; i--) {
       const op = this.operators[i];
       const def = OPERATOR_BY_ID[op.defId];
+
+      // Chapter 2 Cold / Chapter 3 Heat environmental 1 HP/s DoT when unsheltered
+      const envStatus = this.getOperatorEnvStatus(op);
+      if (envStatus === 'cold_dot' || envStatus === 'heat_dot') {
+        op.envDotTimer = (op.envDotTimer ?? 0) + dt;
+        while (op.envDotTimer >= 1.0 && op.hp > 0) {
+          op.envDotTimer -= 1.0;
+          op.hp = Math.max(0, op.hp - 1);
+        }
+        if (op.hp <= 0) {
+          this.redeployCds[op.defId] = def.redeployCd;
+          for (const e of this.enemies) {
+            if (e.blockedByUid === op.uid) e.blockedByUid = null;
+          }
+          this.spawnBurst(op.col + 0.5, op.row + 0.5, envStatus === 'cold_dot' ? '#67E8F9' : '#FB923C', 10, 2.2);
+          this.addText(op.col + 0.5, op.row + 0.2, `${def.name} 失温撤离`, '#FCA5A5', 0.9, true);
+          this.operators.splice(i, 1);
+          this.recomputeSynergies(false);
+          if (this.selectedOpUid === op.uid) this.selectedOpUid = null;
+          continue;
+        }
+      } else {
+        op.envDotTimer = 0;
+      }
 
       const tileType = this.getTileFeature(op.row, op.col)?.type;
       const cdRate = tileType === 'cryo_glyph' ? 1.2 : 1.0;
@@ -1083,10 +1136,9 @@ export class GameEngine {
           op.skillPulseTimer -= dt;
           if (op.skillPulseTimer <= 0) {
             op.skillPulseTimer = 0.65;
-            const maxCol = Math.min(GRID_COLS, op.col + 3.6);
-            this.spawnRing(op.col + 1.9, op.row + 0.5, 1.5, '#F97316', 0.35, 2.5);
+            this.spawnRing(GRID_COLS / 2, op.row + 0.5, 3.6, '#F97316', 0.35, 2.5);
             for (const e of [...this.enemies]) {
-              if (e.row === op.row && e.x >= op.col - 0.1 && e.x <= maxCol) {
+              if (e.row === op.row && e.x >= -0.25 && e.x <= GRID_COLS + 0.25) {
                 this.applyHitToEnemy(e, op.atk * 0.95, 'magic', 'pyro', op);
               }
             }
@@ -1198,11 +1250,19 @@ export class GameEngine {
             op.hasTarget = false;
           }
         } else {
-          // Ranged operator: find enemy in operator's range (prioritize blocked enemies, then furthest left)
-          const rangeTiles = getOperatorRangeTiles(def, op.row, op.col);
-          if (rangeTiles.length === 0) continue;
-          const minCol = Math.min(...rangeTiles.map((t) => t.col)) - 0.2;
-          const maxCol = Math.max(...rangeTiles.map((t) => t.col)) + 0.95;
+          // Ranged operator: compute horizontal range bounds directly without array allocation
+          let minCol = op.col - 0.2;
+          let maxCol = op.col + 0.95;
+          if (def.rangeType === 'row') {
+            minCol = -0.2;
+            maxCol = GRID_COLS - 0.05;
+          } else if (def.rangeType === 'front4') {
+            maxCol = Math.min(GRID_COLS - 1, op.col + 4) + 0.95;
+          } else if (def.rangeType === 'front3') {
+            maxCol = Math.min(GRID_COLS - 1, op.col + 3) + 0.95;
+          } else if (def.rangeType === 'front1') {
+            maxCol = Math.min(GRID_COLS - 1, op.col + 1) + 0.95;
+          }
 
           let target = this.enemies
             .filter((e) => e.row === op.row && op.blockedIds.includes(e.uid))
@@ -1510,14 +1570,14 @@ export class GameEngine {
               element: 'electro',
               life: 1.0,
             });
-          } else if (def.id === 'cryo_archer') {
+          } else if (def.id === 'cryo_archer' || def.id === 'frost_gargoyle') {
             this.projectiles.push({
               uid: this.nextUid(),
               kind: 'enemy_cryo',
               fromX: e.x - 0.2,
-              fromY: e.row + 0.46,
+              fromY: e.row + (def.isFlying ? 0.24 : 0.46),
               x: e.x - 0.2,
-              y: e.row + 0.46,
+              y: e.row + (def.isFlying ? 0.24 : 0.46),
               targetX: attackTarget.col + 0.5,
               targetY: attackTarget.row + 0.5,
               targetUid: attackTarget.uid,
@@ -1528,6 +1588,27 @@ export class GameEngine {
               damage: e.atk,
               damageType: 'magic',
               element: 'cryo',
+              life: 1.0,
+            });
+          } else if (def.id === 'pyro_drake') {
+            this.projectiles.push({
+              uid: this.nextUid(),
+              kind: 'magma_bomb',
+              fromX: e.x - 0.24,
+              fromY: e.row + 0.24,
+              x: e.x - 0.24,
+              y: e.row + 0.24,
+              targetX: attackTarget.col + 0.5,
+              targetY: attackTarget.row + 0.5,
+              targetUid: attackTarget.uid,
+              targetSide: 'operator',
+              speed: 6.8,
+              color: '#F97316',
+              radius: 7.5,
+              damage: e.atk,
+              damageType: 'magic',
+              element: 'pyro',
+              splashRadius: 0.75,
               life: 1.0,
             });
           } else if (def.id === 'storm_weaver') {
@@ -1654,7 +1735,11 @@ export class GameEngine {
             this.applyHitToOperator(attackTarget, e.atk, 'physical');
           }
         }
-      } else if (!immobilized) {
+      }
+
+      // Advance position unless grounded unit has paused to attack or is immobilized
+      const pausedForAttack = Boolean(attackTarget) && !def.isFlying;
+      if (!pausedForAttack && !immobilized) {
         // Calculate move speed with elemental slows & anemo haste
         let speedMult = 1.0;
         if (this.hasAura(e, 'cryo')) speedMult *= 0.7;
@@ -1675,6 +1760,39 @@ export class GameEngine {
 
         e.x -= e.speed * speedMult * dt;
         e.walkPhase += dt * (4 + e.speed * speedMult * 3);
+
+        // Smooth continuous lane weaving for unblocked flying & nimble enemies
+        if (
+          e.blockedByUid === null &&
+          e.knockbackVel <= 0.1 &&
+          e.x > 1.15 &&
+          e.x < GRID_COLS - 0.15 &&
+          (def.isFlying || def.id === 'runner' || def.id === 'wraith')
+        ) {
+          if (!e.driftDir) e.driftDir = Math.random() < 0.5 ? 1 : -1;
+          const weaveSpeed = def.isFlying ? 0.42 : 0.3;
+          e.yOffset += e.driftDir * weaveSpeed * dt;
+          if (e.yOffset > 0.5) {
+            if (e.row < GRID_ROWS - 1) {
+              e.row += 1;
+              e.yOffset -= 1.0;
+            } else {
+              e.yOffset = 0.5;
+              e.driftDir = -1;
+            }
+          } else if (e.yOffset < -0.5) {
+            if (e.row > 0) {
+              e.row -= 1;
+              e.yOffset += 1.0;
+            } else {
+              e.yOffset = -0.5;
+              e.driftDir = 1;
+            }
+          }
+          if (Math.random() < dt * 0.25) {
+            e.driftDir = -e.driftDir;
+          }
+        }
       }
 
       // Check leak into base fortress
@@ -3055,6 +3173,7 @@ export class GameEngine {
       hazardTimer: this.hazardTimer,
       endlessLaneCursor: this.endlessLaneCursor,
       uidCounter: this.uidCounter,
+      wasPaused: this.phase === 'PAUSED',
     };
   }
 
@@ -3082,12 +3201,21 @@ export class GameEngine {
     this.operators = Array.isArray(snap.operators)
       ? snap.operators
           .filter((op) => op && Boolean(OPERATOR_BY_ID[op.defId]))
-          .map((op) => ({ ...op, blockedIds: Array.isArray(op.blockedIds) ? [...op.blockedIds] : [] }))
+          .map((op) => ({
+            ...op,
+            row: Math.max(0, Math.min(GRID_ROWS - 1, op.row)),
+            col: Math.max(0, Math.min(GRID_COLS - 1, op.col)),
+            blockedIds: Array.isArray(op.blockedIds) ? [...op.blockedIds] : [],
+          }))
       : [];
     this.enemies = Array.isArray(snap.enemies)
       ? snap.enemies
           .filter((e) => e && Boolean(ENEMIES[e.defId]) && e.hp > 0)
-          .map((e) => ({ ...e, auras: Array.isArray(e.auras) ? e.auras.map((a) => ({ ...a })) : [] }))
+          .map((e) => ({
+            ...e,
+            row: Math.max(0, Math.min(GRID_ROWS - 1, e.row)),
+            auras: Array.isArray(e.auras) ? e.auras.map((a) => ({ ...a })) : [],
+          }))
       : [];
     this.redeployCds = snap.redeployCds ? { ...snap.redeployCds } : {};
     this.isEndless = Boolean(snap.isEndless);
@@ -3119,10 +3247,10 @@ export class GameEngine {
     this.selectedEnemyUid = null;
     this.summary = null;
     this.recomputeSynergies(false);
-    // Pause on automatic recovery so the player isn't caught off-guard
-    this.phase = this.pendingBuffChoices ? 'PLAYING' : 'PAUSED';
-    this.waveBanner = '已恢复上次战斗进度';
-    this.waveBannerTimer = 3.2;
+    // Only stay paused if the player intentionally paused before saving
+    this.phase = !this.pendingBuffChoices && snap.wasPaused ? 'PAUSED' : 'PLAYING';
+    this.waveBanner = '已衔接战斗进度';
+    this.waveBannerTimer = 2.0;
     return true;
   }
 
@@ -3226,8 +3354,10 @@ export class GameEngine {
                 : TILE_FEATURE_META[selTile.type].name
               : null,
             chilled: Boolean(selOp.chillLeft && selOp.chillLeft > 0),
+            envStatus: this.getOperatorEnvStatus(selOp),
           }
         : null,
+      chapterEnvRule: this.getChapterEnvRule(),
       selectedEnemy: selEn
         ? {
             uid: selEn.uid,
@@ -3235,6 +3365,7 @@ export class GameEngine {
             name: ENEMIES[selEn.defId].name,
             category: ENEMIES[selEn.defId].category,
             element: ENEMIES[selEn.defId].element,
+            isFlying: Boolean(ENEMIES[selEn.defId].isFlying),
             skillName: ENEMIES[selEn.defId].skillName,
             skillDesc: ENEMIES[selEn.defId].skillDesc,
             hp: selEn.hp,

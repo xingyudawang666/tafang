@@ -8,7 +8,11 @@ import {
   ENDLESS_MILESTONES,
   ENDLESS_STAGE,
   ENEMIES,
+  MAX_OPERATOR_LEVEL,
+  OPERATORS,
   TILE_FEATURE_META,
+  getShardTrainCost,
+  getUpgradeCost,
 } from '../game/data';
 import { isStageUnlocked } from '../game/storage';
 import { SaveProgress, StageDef } from '../game/types';
@@ -48,21 +52,21 @@ const CHAPTER_META: Record<
 > = {
   1: {
     title: '第一章 · 边境裂隙',
-    subtitle: '守卫哨站、林地与跨谷铁桥，直面裂隙初潮与熔核巨像',
+    subtitle: '六路防线守卫哨站、林地与跨谷裂隙铁桥，直面飞翼魔物与熔核巨像',
     banner: '/src/assets/images/chapter_1_banner_1797853464003.jpg',
     fallbackGrad: 'linear-gradient(120deg, #102436 0%, #1d2b3a 60%, #2a1834 100%)',
     accent: '#38BDF8',
   },
   2: {
     title: '第二章 · 雷霜穹顶',
-    subtitle: '极寒符文与高能雷导交织，突破冰川巨像与雷暴主宰防线',
+    subtitle: '全图极寒每秒扣除未庇护干员生命，需围绕「赤焰」3×3 部署抵御严寒与冰霜飞翼',
     banner: '/src/assets/images/chapter_2_banner_1797853463113.jpg',
     fallbackGrad: 'linear-gradient(120deg, #0d2536 0%, #1e1938 60%, #2e1240 100%)',
     accent: '#67E8F9',
   },
   3: {
     title: '第三章 · 焚星熔狱',
-    subtitle: '六种元素新魔物携主动技能齐袭，迎战星陨火雨与焚星主宰',
+    subtitle: '全图炽热每秒灼伤未降温干员，需围绕「霜语」3×3 部署抗衡炎龙与焚星主宰',
     banner: '/src/assets/images/chapter_3_banner_1797853463322.jpg',
     fallbackGrad: 'linear-gradient(120deg, #2b1313 0%, #22141c 55%, #3a1f0b 100%)',
     accent: '#FBBF24',
@@ -78,9 +82,35 @@ export function StageSelectView({
   onOpenAudioSettings,
   onToggleMute,
 }: StageSelectViewProps) {
-  const [chapter, setChapter] = useState<1 | 2 | 3>(1);
+  const [chapter, setChapter] = useState<1 | 2 | 3>(() => {
+    try {
+      const saved = sessionStorage.getItem('ef_stage_chapter');
+      if (saved === '2') return 2;
+      if (saved === '3') return 3;
+    } catch {
+      // ignore storage errors
+    }
+    return 1;
+  });
+  const selectChapter = (ch: 1 | 2 | 3) => {
+    setChapter(ch);
+    try {
+      sessionStorage.setItem('ef_stage_chapter', String(ch));
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const allIds = ALL_CAMPAIGN_STAGES.map((s) => s.id);
+  const upgradableCount = OPERATORS.filter((op) => {
+    const lv = save.operatorLevels[op.id] ?? 1;
+    if (lv >= MAX_OPERATOR_LEVEL) return false;
+    const c = getUpgradeCost(lv);
+    return (
+      (save.gold >= c.gold && save.xp >= c.xp && save.shards >= c.shards) ||
+      save.shards >= getShardTrainCost(lv)
+    );
+  }).length;
   const visibleStages =
     chapter === 1 ? CHAPTER_1_STAGES : chapter === 2 ? CHAPTER_2_STAGES : CHAPTER_3_STAGES;
   const totalStars = ALL_CAMPAIGN_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
@@ -151,7 +181,12 @@ export function StageSelectView({
             className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-slate-950 bg-slate-100 hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5" />
-            干员与图鉴
+            干员升级与图鉴
+            {upgradableCount > 0 && (
+              <span className="px-1 py-0.5 text-[10px] font-mono font-bold bg-amber-500 text-slate-950 rounded leading-none">
+                {upgradableCount}
+              </span>
+            )}
           </button>
           <button
             onClick={onOpenAudioSettings}
@@ -211,7 +246,7 @@ export function StageSelectView({
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0c121c]/85 border border-slate-700/90 text-[11px] sm:text-xs">
                 <button
-                  onClick={() => setChapter(1)}
+                  onClick={() => selectChapter(1)}
                   className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 1
                       ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -221,7 +256,7 @@ export function StageSelectView({
                   一 ({ch1Stars}/15)
                 </button>
                 <button
-                  onClick={() => setChapter(2)}
+                  onClick={() => selectChapter(2)}
                   className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 2
                       ? 'bg-sky-400 text-slate-950 font-semibold'
@@ -231,7 +266,7 @@ export function StageSelectView({
                   二 ({ch2Stars}/15)
                 </button>
                 <button
-                  onClick={() => setChapter(3)}
+                  onClick={() => selectChapter(3)}
                   className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 3
                       ? 'bg-amber-400 text-slate-950 font-semibold'
@@ -307,14 +342,24 @@ export function StageSelectView({
                 {/* Metadata strip (unboxed) */}
                 <div className="mt-1.5 sm:mt-3 pt-1.5 sm:pt-3 [@media(max-height:500px)]:mt-1 [@media(max-height:500px)]:pt-1 border-t border-slate-700/50 space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs text-slate-300 w-full">
                   <div className="font-mono tabular-nums text-slate-300">
-                    {stage.waves.length} 波 · {stage.initialDp} 费
+                    6路 · {stage.waves.length}波 · {stage.initialDp}费
                   </div>
                   <div className="text-slate-400 truncate [@media(max-height:500px)]:hidden">
                     敌人：{stage.mainEnemies.map((id) => ENEMIES[id].name).join('、')}
                   </div>
-                  {(featureNames.length > 0 || stage.hazard) && (
+                  {(featureNames.length > 0 ||
+                    stage.hazard ||
+                    (stage.blockedCells && stage.blockedCells.length > 0) ||
+                    stage.chapter === 2 ||
+                    stage.chapter === 3) && (
                     <div className="text-sky-300/90 truncate text-[10px] sm:text-[11px]">
-                      {[...(stage.hazard ? [stage.hazard.label] : []), ...featureNames].join(' · ')}
+                      {[
+                        ...(stage.chapter === 2 ? ['极寒·赤焰庇护'] : []),
+                        ...(stage.chapter === 3 ? ['炽热·霜语庇护'] : []),
+                        ...(stage.blockedCells && stage.blockedCells.length > 0 ? ['裂谷禁部署'] : []),
+                        ...(stage.hazard ? [stage.hazard.label] : []),
+                        ...featureNames,
+                      ].join(' · ')}
                     </div>
                   )}
                   <div className="text-amber-300/90 font-mono tabular-nums text-[10px] sm:text-[11px] truncate">

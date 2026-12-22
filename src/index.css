@@ -17,11 +17,14 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: none;
     user-select: none;
     -webkit-user-select: none;
     touch-action: manipulation;
     font-family: var(--font-sans);
     background-color: #0e141c;
+    color-scheme: dark;
   }
 
   button {
@@ -47,6 +50,11 @@
 }
 
 /* Custom slim scrollbar for encyclopedia / stage panels */
+.tactical-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 .tactical-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -4,6 +4,16 @@ import { AudioSettings, EndlessCareerStats, EndlessScoreEntry, SaveProgress, Ser
 const STORAGE_KEY = 'element_frontline_save_v1';
 const ACTIVE_BATTLE_KEY = 'element_frontline_active_battle_v1';
 
+export interface SaveResult {
+  ok: boolean;
+  reason?: 'offline' | 'error';
+}
+
+export function isOnline(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  return navigator.onLine !== false;
+}
+
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   masterVolume: 0.85,
   sfxVolume: 0.9,
@@ -129,11 +139,15 @@ export function loadSave(): SaveProgress {
   }
 }
 
-export function persistSave(save: SaveProgress): void {
+export function persistSave(save: SaveProgress): SaveResult {
+  if (!isOnline()) {
+    return { ok: false, reason: 'offline' };
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+    return { ok: true };
   } catch {
-    // ignore storage errors
+    return { ok: false, reason: 'error' };
   }
 }
 
@@ -159,11 +173,15 @@ export function isStageUnlocked(stageIndex: number, stageStars: Record<string, n
   return (stageStars[prevId] ?? 0) >= 1;
 }
 
-export function saveActiveBattle(snapshot: SerializedBattleState): void {
+export function saveActiveBattle(snapshot: SerializedBattleState): SaveResult {
+  if (!isOnline()) {
+    return { ok: false, reason: 'offline' };
+  }
   try {
     localStorage.setItem(ACTIVE_BATTLE_KEY, JSON.stringify(snapshot));
+    return { ok: true };
   } catch {
-    // ignore storage quota/privacy errors
+    return { ok: false, reason: 'error' };
   }
 }
 

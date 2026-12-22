@@ -45,6 +45,9 @@ export type EnemyArchetype =
   | 'anemo_harpy'
   | 'geo_sentinel'
   | 'ember_knight'
+  | 'sky_scout'
+  | 'frost_gargoyle'
+  | 'pyro_drake'
   | 'boss_starforge';
 
 export type TileFeatureType =
@@ -96,8 +99,9 @@ export interface OperatorDef {
   res: number;
   atkSpeed: number; // attacks per second
   block: number;
-  redeployCd: number; // seconds
-  rangeType: 'front1' | 'front3' | 'front4' | 'around1';
+  deployCd: number; // placement cooldown in seconds
+  redeployCd: number; // seconds after retreat or defeat
+  rangeType: 'front1' | 'front3' | 'front4' | 'around1' | 'row';
   rangeLabel: string;
   skillName: string;
   skillDesc: string;
@@ -127,6 +131,7 @@ export interface EnemyDef {
   leakCost: number;
   isBoss?: boolean;
   isElite?: boolean;
+  isFlying?: boolean; // flying units bypass ground operator blocking
   knockbackResist: number; // 0 full, 1 immune
   radius: number; // visual scale ratio
   desc: string;
@@ -234,6 +239,7 @@ export interface ActiveOperator {
   targetY: number;
   hasTarget: boolean;
   chillLeft?: number; // cryo slow on operator attack speed
+  envDotTimer?: number; // accumulator for chapter 2 cold / chapter 3 heat 1 HP/s DoT
 }
 
 export interface ActiveEnemy {
@@ -242,6 +248,7 @@ export interface ActiveEnemy {
   row: number;
   x: number; // continuous col coordinate (8.4 = spawn right, -0.35 = base left)
   yOffset: number; // small vertical scatter inside lane (-0.18..0.18)
+  driftDir?: number; // vertical weaving direction (-1 or +1) for nimble/flying units
   hp: number;
   maxHp: number;
   shield: number;
@@ -619,13 +626,16 @@ export interface HudSnapshot {
     reactionsTriggered: number;
     tileBonusLabel: string | null;
     chilled: boolean;
+    envStatus: 'cold_dot' | 'heat_dot' | 'cold_sheltered' | 'heat_sheltered' | null;
   } | null;
+  chapterEnvRule: 'cold' | 'heat' | null;
   selectedEnemy: {
     uid: number;
     defId: EnemyArchetype;
     name: string;
     category: string;
     element?: AuraElement;
+    isFlying?: boolean;
     skillName?: string;
     skillDesc?: string;
     hp: number;
@@ -698,5 +708,6 @@ export interface SerializedBattleState {
   hazardTimer: number;
   endlessLaneCursor: number;
   uidCounter: number;
+  wasPaused?: boolean;
 }
 
