@@ -12,6 +12,7 @@ import {
 import { GameEngine } from './engine';
 import { getPixelSpriteCanvas } from './pixelSprites';
 import { ActiveEnemy, ActiveOperator, AuraElement, StageDef, TileFeatureDef } from './types';
+import battleArenaBgUrl from '../assets/images/battle_arena_bg_1797853464176.jpg';
 
 export interface BoardLayout {
   width: number;
@@ -353,7 +354,7 @@ function getArenaBgImage(): HTMLImageElement | null {
     img.onerror = () => {
       arenaBgState = 'failed';
     };
-    img.src = '/src/assets/images/battle_arena_bg_1797853464176.jpg';
+    img.src = battleArenaBgUrl;
     arenaBgImg = img;
   }
   return arenaBgState === 'ready' ? arenaBgImg : null;

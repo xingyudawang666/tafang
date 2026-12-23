@@ -1,0 +1,25 @@
+{
+  "appId": "com.elementfrontline.game",
+  "productName": "ElementFrontline",
+  "asar": true,
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "${productName}-${version}-portable.${ext}"
+  },
+  "portable": {
+    "requestExecutionLevel": "user"
+  }
+}

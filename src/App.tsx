@@ -43,6 +43,7 @@ import {
   SerializedBattleState,
   StageDef,
 } from './game/types';
+import titleHeroBackdrop from './assets/images/title_hero_backdrop_1797853462745.jpg';
 
 const UI_SESSION_KEY = 'element_frontline_ui_session_v1';
 
@@ -810,7 +811,7 @@ export default function App() {
         >
           {!heroImgFailed && (
             <img
-              src="/src/assets/images/title_hero_backdrop_1797853462745.jpg"
+              src={titleHeroBackdrop}
               alt="元素防线主视觉"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}

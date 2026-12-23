@@ -16,13 +16,19 @@
 - **游戏画面**：原生 HTML5 Canvas 2D（离屏缓存 + 像素精灵渲染）
 - **音频**：原生 Web Audio API 程序化合成（`SoundEngine`）
 - **持久化**：Web Worker + IndexedDB 异步双缓冲 + `localStorage` 退出兜底
+- **桌面端打包**：Electron + `electron-builder`（免安装单文件便携版 `.exe`）
+- **持续集成与托管**：GitHub Actions（自动部署 GitHub Pages 网站 + 云端构建 Windows `.exe`）
 
 ### 常用命令
 ```bash
-npm run dev      # 启动 Vite 开发服务器（端口 3000，host 0.0.0.0）
-npm run build    # 构建生产包（vite build）
-npm run preview  # 预览构建产物
-npm run lint     # TypeScript 类型检查（tsc --noEmit）
+npm run dev          # 启动 Vite 开发服务器（端口 3000，host 0.0.0.0）
+npm run build        # 构建生产包（vite build）
+npm run build:web    # 同 build，用于网页部署 / GitHub Pages
+npm run build:exe    # 构建 dist/ 并使用 electron-builder 打包 Windows 便携版 .exe（需先安装 electron 与 electron-builder）
+npm run dev:desktop  # 本地以 Electron 桌面窗口运行 dist/
+npm run preview      # 预览构建产物
+npm run clean        # 清理 dist/、release/ 与临时文件
+npm run lint         # TypeScript 类型检查（tsc --noEmit）
 ```
 
 ---
@@ -33,9 +39,16 @@ npm run lint     # TypeScript 类型检查（tsc --noEmit）
 /
 ├── index.html                    # HTML 入口与 meta 信息
 ├── metadata.json                 # 应用名称与能力配置
-├── package.json                  # 依赖与脚本
-├── vite.config.ts                # Vite 构建配置
-├── public/                       # 静态资源
+├── package.json                  # 依赖、Electron 入口与脚本
+├── vite.config.ts                # Vite 构建配置（已设置 base: './' 适配子路径与 file://）
+├── electron-builder.json         # Windows 便携版 EXE 打包配置（输出至 release/）
+├── electron/
+│   └── main.cjs                  # Electron 主进程（1280×760 窗口、F11 全屏、安全隔离配置）
+├── .github/workflows/
+│   ├── deploy-pages.yml          # GitHub Actions 自动构建并部署至 GitHub Pages
+│   └── build-windows-exe.yml     # GitHub Actions（windows-latest）自动打包便携版 .exe 并支持 Release
+├── public/
+│   └── .nojekyll                 # 禁用 GitHub Pages Jekyll 过滤
 ├── GAME_MANUAL.md                # 玩法说明书（玩家向）
 ├── CODE_MANUAL.md                # 代码说明书（开发向）
 └── src/
@@ -210,3 +223,34 @@ const MAX_STEPS_PER_FRAME = 4;     // 单帧最多补算 4 次，防螺旋死亡
 npm run lint && npm run build
 ```
 确保 TypeScript 类型检查（`tsc --noEmit`）与 Vite 生产打包均零错误通过。
+
+---
+
+## 10. 桌面端 `.exe` 打包与 GitHub Pages 托管
+
+### 10.1 静态资源相对路径策略
+为同时兼容 **GitHub Pages 子路径**（`https://<user>.github.io/<repo>/`）和 **Electron `file://` 本地协议**：
+- `vite.config.ts` 已开启 `base: './'`。
+- `src/game/renderer.ts`、`src/components/StageSelectView.tsx`、`src/App.tsx` 中的 6 张背景/横幅图已全部改为 ES Module `import`，由 Vite 自动打包为相对路径资源，杜绝 404。
+
+### 10.2 Electron 桌面包装（`electron/main.cjs` & `electron-builder.json`）
+- `electron/main.cjs` 使用 `.cjs` 后缀以兼容根目录 `"type": "module"`。
+- 安全配置：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，拦截非本地导航并通过 `shell.openExternal` 安全打开外部 http/https 链接。
+- 窗口体验：默认 `1280×760`（最小 `800×500`）、底色 `#0e141c` 防白屏闪烁、隐藏菜单栏、支持 `F11` 全屏切换与 `Esc` 退出全屏。
+- 打包目标：`portable`（`x64`），输出免安装单文件 `release/ElementFrontline-${version}-portable.exe`。
+
+### 10.3 GitHub Actions 自动化流程
+1. **GitHub Pages 托管**（`.github/workflows/deploy-pages.yml`）
+   - 推送至 `main` / `master` 或手动触发时，自动执行 `npm install --legacy-peer-deps` → `npm run build:web` → `actions/upload-pages-artifact` → `actions/deploy-pages`。
+   - 首次开启需在 GitHub 仓库 **Settings → Pages → Source** 选择 **GitHub Actions**。
+2. **Windows 便携版 `.exe` 云端构建**（`.github/workflows/build-windows-exe.yml`）
+   - 在 `windows-latest` runner 上执行网页构建，临时安装 `electron` 与 `electron-builder`（`--no-save`，不污染主工程依赖），打包输出 `release/*.exe`。
+   - 产物自动上传为 Actions Artifact（`ElementFrontline-Windows-Portable-EXE`）；推送 `v*` 标签时会自动创建/附带到 GitHub Releases。
+3. **本地手动打包 `.exe`（Windows 环境）**
+   ```bash
+   npm install --legacy-peer-deps
+   npm install --no-save --legacy-peer-deps electron electron-builder
+   npm run build:exe
+   ```
+   完成后可在 `release/` 目录取得 `ElementFrontline-1.0.0-portable.exe`。
+

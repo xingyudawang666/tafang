@@ -191,3 +191,19 @@
 | `Space` | 暂停 / 继续战斗 |
 | `Esc` | 取消当前部署选择、关闭快捷键提示与选中状态 |
 | `H` 或 `?` | 显示 / 隐藏快捷键图例浮层 |
+
+---
+
+## 10. 游玩方式（网页在线版 & Windows 便携版 EXE）
+
+### 方式一：GitHub Pages 网页在线游玩
+- 将仓库推送至 GitHub 后，在仓库 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions**。
+- 自动部署完成后，直接打开生成的 `https://<你的用户名>.github.io/<仓库名>/` 即可在电脑或手机浏览器中游玩，无需安装任何软件。
+- 存档保存在当前浏览器的本地存储与 IndexedDB 中。
+
+### 方式二：Windows 便携版 `.exe`（免安装双击即玩）
+- 在 GitHub 仓库的 **Actions → Build Windows Portable EXE** 中选择最新一次成功构建，下载 **`ElementFrontline-Windows-Portable-EXE`** 压缩包并解压，双击 **`ElementFrontline-1.0.0-portable.exe`** 即可直接启动。
+- 每次推送 `v*` 版本标签（例如 `v1.0.0`）时，GitHub Releases 页面也会自动附带可下载的 `.exe` 安装包。
+- **桌面端快捷键补充**：按 **`F11`** 可切换全屏/窗口模式，全屏状态下按 **`Esc`** 可退出全屏。
+- **存档位置**：便携版存档保存在当前系统的 Electron 本地应用数据目录中（与浏览器存档相互独立）。
+

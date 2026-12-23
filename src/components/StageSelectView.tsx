@@ -18,6 +18,10 @@ import { isStageUnlocked } from '../game/storage';
 import { SaveProgress, StageDef } from '../game/types';
 import { EncyclopediaTab } from './EncyclopediaModal';
 import { DailyBountyPanel } from './DailyBountyPanel';
+import chapter1Banner from '../assets/images/chapter_1_banner_1797853464003.jpg';
+import chapter2Banner from '../assets/images/chapter_2_banner_1797853463113.jpg';
+import chapter3Banner from '../assets/images/chapter_3_banner_1797853463322.jpg';
+import endlessRiftBanner from '../assets/images/endless_rift_banner_1797853465274.jpg';
 
 interface StageSelectViewProps {
   save: SaveProgress;
@@ -55,21 +59,21 @@ const CHAPTER_META: Record<
   1: {
     title: '第一章 · 边境裂隙',
     subtitle: '六路防线守卫哨站、林地与跨谷裂隙铁桥，直面飞翼魔物与熔核巨像',
-    banner: '/src/assets/images/chapter_1_banner_1797853464003.jpg',
+    banner: chapter1Banner,
     fallbackGrad: 'linear-gradient(120deg, #102436 0%, #1d2b3a 60%, #2a1834 100%)',
     accent: '#38BDF8',
   },
   2: {
     title: '第二章 · 雷霜穹顶',
     subtitle: '全图极寒每秒扣除未庇护干员生命，需围绕「赤焰」3×3 部署抵御严寒与冰霜飞翼',
-    banner: '/src/assets/images/chapter_2_banner_1797853463113.jpg',
+    banner: chapter2Banner,
     fallbackGrad: 'linear-gradient(120deg, #0d2536 0%, #1e1938 60%, #2e1240 100%)',
     accent: '#67E8F9',
   },
   3: {
     title: '第三章 · 焚星熔狱',
     subtitle: '全图炽热每秒灼伤未降温干员，需围绕「霜语」3×3 部署抗衡炎龙与焚星主宰',
-    banner: '/src/assets/images/chapter_3_banner_1797853463322.jpg',
+    banner: chapter3Banner,
     fallbackGrad: 'linear-gradient(120deg, #2b1313 0%, #22141c 55%, #3a1f0b 100%)',
     accent: '#FBBF24',
   },
@@ -428,15 +432,15 @@ export function StageSelectView({
             background: 'linear-gradient(120deg, #1b122e 0%, #151428 55%, #2b1433 100%)',
           }}
         >
-          {!failedImages['/src/assets/images/endless_rift_banner_1797853465274.jpg'] && (
+          {!failedImages[endlessRiftBanner] && (
             <img
-              src="/src/assets/images/endless_rift_banner_1797853465274.jpg"
+              src={endlessRiftBanner}
               alt="边境无尽裂隙"
               referrerPolicy="no-referrer"
               onError={() =>
                 setFailedImages((prev) => ({
                   ...prev,
-                  '/src/assets/images/endless_rift_banner_1797853465274.jpg': true,
+                  [endlessRiftBanner]: true,
                 }))
               }
               className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
