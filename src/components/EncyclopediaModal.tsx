@@ -20,6 +20,8 @@ import { BadgeEmblem } from './BadgeEmblem';
 import { ElementGlyph, OperatorEmblem } from './OperatorIcon';
 import { PixelSprite } from './PixelSprite';
 import { getPixelSpriteSpec } from '../game/pixelSprites';
+import { sound } from '../game/sound';
+import { GoldenBurstEvent, GoldenCelebrationOverlay } from './GoldenCelebrationOverlay';
 
 export type EncyclopediaTab = 'operators' | 'bonds' | 'reactions' | 'enemies' | 'profile';
 
@@ -92,6 +94,32 @@ export function EncyclopediaModal({
   const [enemyFilter, setEnemyFilter] = useState<EnemyFilter>('all');
   const [previewEnemyId, setPreviewEnemyId] = useState<EnemyArchetype | null>(null);
   const [selectedPair, setSelectedPair] = useState<[string, string]>(['chiyan', 'mingxian']);
+  const [goldenEvent, setGoldenEvent] = useState<GoldenBurstEvent | null>(null);
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+
+  const triggerCollectionBurst = (
+    rarity: 'common' | 'rare' | 'epic' | 'boss',
+    accent?: string,
+    cardId?: string
+  ) => {
+    sound.unlock();
+    sound.playCollectionReveal(rarity);
+    if (rarity === 'boss' || rarity === 'epic') {
+      sound.playGoldenBurst(rarity === 'boss' ? 'epic' : 'normal');
+    }
+    setGoldenEvent({
+      id: `col_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      mode: 'collection',
+      tier: rarity === 'boss' ? 'mythic' : rarity === 'epic' ? 'gold' : 'silver',
+      accent,
+    });
+    if (cardId) {
+      setHighlightedCardId(cardId);
+      window.setTimeout(() => {
+        setHighlightedCardId((cur) => (cur === cardId ? null : cur));
+      }, 820);
+    }
+  };
 
   useEffect(() => {
     setTab(initialTab);
@@ -112,6 +140,10 @@ export function EncyclopediaModal({
       aria-modal="true"
       aria-label="战术资料与游戏档案"
     >
+      <GoldenCelebrationOverlay
+        event={goldenEvent}
+        onComplete={() => setGoldenEvent(null)}
+      />
       <div className="relative flex flex-col w-full max-w-5xl max-h-[92dvh] h-[90dvh] [@media(max-height:500px)]:h-[96dvh] [@media(max-height:500px)]:max-h-[96dvh] bg-[#131b26] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 sm:py-3 [@media(max-height:500px)]:py-1.5 border-b border-slate-700/70 bg-[#101720] shrink-0">
@@ -270,13 +302,37 @@ export function EncyclopediaModal({
                     return (
                       <div
                         key={badge.id}
-                        className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-colors ${
+                        onClick={() => {
+                          if (!unlocked) return;
+                          triggerCollectionBurst(
+                            badge.tier === 'mythic'
+                              ? 'boss'
+                              : badge.tier === 'gold'
+                              ? 'epic'
+                              : badge.tier === 'silver'
+                              ? 'rare'
+                              : 'common',
+                            badge.accent,
+                            badge.id
+                          );
+                        }}
+                        className={`relative overflow-hidden flex items-start gap-3.5 p-3.5 rounded-xl border transition-colors ${
                           unlocked
-                            ? 'bg-[#192331] border-slate-600/80'
+                            ? 'bg-[#192331] border-amber-400/45 cursor-pointer hover:border-amber-300/80'
                             : 'bg-[#141c27] border-slate-800 opacity-85'
                         }`}
                       >
-                        <BadgeEmblem badge={badge} unlocked={unlocked} className="w-14 h-14 shrink-0" />
+                        {highlightedCardId === badge.id && (
+                          <div
+                            aria-hidden="true"
+                            className="collection-card-glow pointer-events-none absolute inset-y-0 left-0 w-28"
+                            style={{
+                              background:
+                                'linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.35) 45%, rgba(254,249,195,0.48) 55%, transparent 100%)',
+                            }}
+                          />
+                        )}
+                        <BadgeEmblem badge={badge} unlocked={unlocked} className="w-14 h-14 shrink-0 relative z-10" />
 
                         <div className="flex-1 min-w-0 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
@@ -326,7 +382,17 @@ export function EncyclopediaModal({
                             </span>
                             {unlocked && onEquipTitle && (
                               <button
-                                onClick={() => onEquipTitle(isEquipped ? null : badge.titleReward)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onEquipTitle(isEquipped ? null : badge.titleReward);
+                                  if (!isEquipped) {
+                                    triggerCollectionBurst(
+                                      badge.tier === 'mythic' ? 'boss' : 'epic',
+                                      badge.accent,
+                                      badge.id
+                                    );
+                                  }
+                                }}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                                   isEquipped
                                     ? 'bg-emerald-900/60 text-emerald-200 border border-emerald-500/50'
@@ -1008,8 +1074,18 @@ export function EncyclopediaModal({
                     <button
                       type="button"
                       key={id}
-                      onClick={() => setPreviewEnemyId(isPreview ? null : id)}
-                      className={`text-left flex items-stretch gap-3 p-2.5 sm:p-3 bg-[#192331] border rounded-lg transition-all hover:border-slate-400 ${
+                      onClick={() => {
+                        const opening = !isPreview;
+                        setPreviewEnemyId(opening ? id : null);
+                        if (opening) {
+                          triggerCollectionBurst(
+                            en.isBoss ? 'boss' : en.isElite ? 'epic' : 'rare',
+                            accent,
+                            `enemy_${id}`
+                          );
+                        }
+                      }}
+                      className={`relative overflow-hidden text-left flex items-stretch gap-3 p-2.5 sm:p-3 bg-[#192331] border rounded-lg transition-all hover:border-slate-400 ${
                         isPreview
                           ? 'border-amber-400/80 ring-1 ring-amber-400/40 bg-[#1e293b]'
                           : en.isBoss
@@ -1017,6 +1093,16 @@ export function EncyclopediaModal({
                           : 'border-slate-700/60'
                       }`}
                     >
+                      {highlightedCardId === `enemy_${id}` && (
+                        <div
+                          aria-hidden="true"
+                          className="collection-card-glow pointer-events-none absolute inset-y-0 left-0 w-28"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.34) 45%, rgba(254,249,195,0.46) 55%, transparent 100%)',
+                          }}
+                        />
+                      )}
                       {/* Full Pixel Art Monster Showcase Pedestal */}
                       <div
                         className="relative pixel-pedestal flex flex-col items-center justify-center rounded-lg border shrink-0 w-[86px] min-h-[86px] sm:w-[98px] sm:min-h-[98px] [@media(max-height:500px)]:w-[78px] [@media(max-height:500px)]:min-h-[78px]"

@@ -360,7 +360,7 @@ function getArenaBgImage(): HTMLImageElement | null {
   return arenaBgState === 'ready' ? arenaBgImg : null;
 }
 
-let staticBoardCache: { key: string; canvas: HTMLCanvasElement } | null = null;
+let staticBoardCache: { baseKey: string; w: number; h: number; canvas: HTMLCanvasElement } | null = null;
 
 function getStaticBoardCanvas(
   engine: GameEngine,
@@ -372,8 +372,13 @@ function getStaticBoardCanvas(
   if (typeof document === 'undefined') return null;
   const { width, height, gridX, gridY, tileW, tileH, gridW, gridH, rows } = layout;
   const scaleDpr = Math.max(1, dpr);
-  const key = `${engine.stage.id}|${rows}|${width}|${height}|${scaleDpr.toFixed(2)}|${bgImg ? 1 : 0}`;
-  if (staticBoardCache && staticBoardCache.key === key) {
+  const baseKey = `${engine.stage.id}|${rows}|${scaleDpr.toFixed(2)}|${bgImg ? 1 : 0}`;
+  if (
+    staticBoardCache &&
+    staticBoardCache.baseKey === baseKey &&
+    Math.abs(staticBoardCache.w - width) < 4 &&
+    Math.abs(staticBoardCache.h - height) < 4
+  ) {
     return staticBoardCache.canvas;
   }
 
@@ -507,7 +512,7 @@ function getStaticBoardCanvas(
   }
 
   bctx.restore();
-  staticBoardCache = { key, canvas };
+  staticBoardCache = { baseKey, w: width, h: height, canvas };
   return canvas;
 }
 
@@ -551,7 +556,7 @@ export function renderBattlefield(
 
   // 2. Dynamic tile overlays (shelter zones, interactive tile features, range preview, deploy hover)
   const activeDef = hover?.deployingDefId ? OPERATOR_BY_ID[hover.deployingDefId] : null;
-  const selectedOp = engine.selectedOpUid !== null ? engine.operators.find((o) => o.uid === engine.selectedOpUid) ?? null : null;
+  const selectedOp = engine.selectedOpUid !== null ? engine.getOperatorByUid(engine.selectedOpUid) ?? null : null;
 
   const rows = layout.rows;
   previewRangeSet.clear();

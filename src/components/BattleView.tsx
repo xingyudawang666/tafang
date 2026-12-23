@@ -43,10 +43,9 @@ import {
   renderBattlefield,
 } from '../game/renderer';
 import { sound } from '../game/sound';
-import { clearActiveBattle, saveActiveBattle } from '../game/storage';
+import { clearActiveBattle, saveActiveBattleRaw } from '../game/storage';
 import {
   clearActiveBattleAsync,
-  saveActiveBattleAsync,
   saveActiveBattleJsonAsync,
 } from '../game/asyncStorage';
 import {
@@ -104,7 +103,7 @@ const RARITY_LABELS: Record<EndlessBuffRarity, { text: string; color: string; bo
   epic: { text: '史诗', color: '#E9D5FF', border: 'rgba(192,132,252,0.72)' },
 };
 
-export function BattleView({
+export const BattleView = React.memo(function BattleView({
   stage,
   save,
   nextStage,
@@ -237,6 +236,23 @@ export function BattleView({
     liveReactionKillsCbRef.current = onLiveReactionKills;
   }, [onLiveReactionKills]);
 
+  const scheduleIdleClearActiveBattle = useCallback(() => {
+    void clearActiveBattleAsync();
+    const run = () => {
+      clearActiveBattle();
+    };
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(run, { timeout: 1200 });
+    } else {
+      window.setTimeout(run, 120);
+    }
+  }, []);
+
   const persistCurrentBattle = useCallback((flushSyncOnExit = false) => {
     if (deferredSaveTimerRef.current !== null) {
       window.clearTimeout(deferredSaveTimerRef.current);
@@ -246,8 +262,12 @@ export function BattleView({
     if (!eng || skipAutosaveRef.current) return;
     if (eng.phase === 'VICTORY' || eng.phase === 'DEFEAT') {
       saveStepRef.current = null;
-      clearActiveBattle();
-      void clearActiveBattleAsync();
+      if (flushSyncOnExit) {
+        clearActiveBattle();
+        void clearActiveBattleAsync();
+      } else {
+        scheduleIdleClearActiveBattle();
+      }
       battleDirtyRef.current = false;
       return;
     }
@@ -256,14 +276,15 @@ export function BattleView({
       saveStepRef.current = null;
       battleDirtyRef.current = false;
       const snap = eng.serializeSnapshot();
-      void saveActiveBattleAsync(snap).then((res) => {
+      const raw = JSON.stringify(snap);
+      void saveActiveBattleJsonAsync(raw).then((res) => {
         if (!res.ok && res.reason === 'offline') {
           offlineCbRef.current?.(true);
         } else if (res.ok) {
           offlineCbRef.current?.(false);
         }
       });
-      const res = saveActiveBattle(snap);
+      const res = saveActiveBattleRaw(raw);
       if (!res.ok && res.reason === 'offline') {
         offlineCbRef.current?.(true);
       }
@@ -272,7 +293,7 @@ export function BattleView({
     // Start a non-blocking, time-sliced buffered save job that runs alongside gameplay (zero frame stalls!)
     battleDirtyRef.current = false;
     saveStepRef.current = eng.createBufferedSnapshotStep(14);
-  }, []);
+  }, [scheduleIdleClearActiveBattle]);
 
   const scheduleDeferredBattleSave = useCallback(() => {
     battleDirtyRef.current = true;
@@ -295,11 +316,18 @@ export function BattleView({
       (summary) => {
         skipAutosaveRef.current = true;
         saveStepRef.current = null;
-        clearActiveBattle();
-        void clearActiveBattleAsync();
+        scheduleIdleClearActiveBattle();
         if (!finishReportedRef.current) {
           finishReportedRef.current = true;
-          finishCbRef.current(summary);
+          // Frame-stage settlement: paint modal on next rAF, defer heavy App stats/save writes by 80ms
+          requestAnimationFrame(() => {
+            if (engineRef.current) {
+              setHud(engineRef.current.getHudSnapshot());
+            }
+          });
+          window.setTimeout(() => {
+            finishCbRef.current(summary);
+          }, 80);
         }
       },
       preferredRows
@@ -327,7 +355,7 @@ export function BattleView({
     } else {
       scheduleDeferredBattleSave();
     }
-  }, [stage, scheduleDeferredBattleSave]);
+  }, [stage, scheduleDeferredBattleSave, scheduleIdleClearActiveBattle]);
 
   useEffect(() => {
     const snap = initialSnapRef.current;
@@ -415,7 +443,7 @@ export function BattleView({
       const targetW = Math.round(w * dpr);
       const targetH = Math.round(h * dpr);
       // Only reallocate backing store when dimensions meaningfully change (avoids spurious clears/flashes)
-      if (Math.abs(canvas.width - targetW) >= 2 || Math.abs(canvas.height - targetH) >= 2) {
+      if (Math.abs(canvas.width - targetW) >= 4 || Math.abs(canvas.height - targetH) >= 4) {
         canvas.width = targetW;
         canvas.height = targetH;
         ctxRef.current = canvas.getContext('2d');
@@ -432,6 +460,15 @@ export function BattleView({
       drawNow(performance.now());
     };
 
+    let resizeRaf = 0;
+    const onResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        resizeCanvas();
+      });
+    };
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         lastTime = performance.now();
@@ -441,7 +478,7 @@ export function BattleView({
     };
 
     resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
 
     const frame = (now: number) => {
@@ -460,6 +497,10 @@ export function BattleView({
               engine.update(FIXED_STEP);
               accumulator -= FIXED_STEP;
               steps++;
+              if (engine.phase !== 'PLAYING') {
+                accumulator = 0;
+                break;
+              }
             }
             // Drop excess debt after a severe external stall to prevent spiral of death
             if (steps >= MAX_STEPS_PER_FRAME && accumulator > FIXED_STEP) {
@@ -496,7 +537,7 @@ export function BattleView({
 
           if (engine.phase === 'PLAYING') {
             hudTimer += Math.min(frameDt, 0.05);
-            if (hudTimer >= 0.28) {
+            if (hudTimer >= 0.34) {
               hudTimer = 0;
               setHud(engine.getHudSnapshot());
 
@@ -570,8 +611,9 @@ export function BattleView({
     rafId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(rafId);
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
       ctxRef.current = null;
-      window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [scheduleDeferredBattleSave]);
@@ -583,10 +625,9 @@ export function BattleView({
 
   const handleExit = useCallback(() => {
     skipAutosaveRef.current = true;
-    clearActiveBattle();
-    void clearActiveBattleAsync();
+    scheduleIdleClearActiveBattle();
     onExitToSelect();
-  }, [onExitToSelect]);
+  }, [onExitToSelect, scheduleIdleClearActiveBattle]);
 
   const handleTogglePause = useCallback(() => {
     const eng = engineRef.current;
@@ -621,19 +662,19 @@ export function BattleView({
   }, []);
 
   const handleRestart = useCallback(() => {
-    clearActiveBattle();
-    void clearActiveBattleAsync();
+    scheduleIdleClearActiveBattle();
     initEngine(null);
     sound.playSelect();
-  }, [initEngine]);
+  }, [initEngine, scheduleIdleClearActiveBattle]);
 
   // Full keyboard shortcuts (PC):
   // 1-8 deploy card (supports duplicates), Q-P trigger slot skill, Shift+Q-P retreat slot,
   // V trigger selected op skill, X/Backspace/Delete retreat selected op, Tab cycle selected op,
   // F speed, Space pause, Esc cancel, H toggle shortcut legend.
+  const hasBossBar = Boolean(hud?.bossBar);
   useEffect(() => {
-    onBossPresenceChange?.(Boolean(hud?.bossBar));
-  }, [hud?.bossBar, onBossPresenceChange]);
+    onBossPresenceChange?.(hasBossBar);
+  }, [hasBossBar, onBossPresenceChange]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1104,15 +1145,19 @@ export function BattleView({
             </div>
             <div className="w-full h-2.5 bg-slate-900 rounded-sm overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-red-600 to-orange-500 transition-[width] duration-100"
-                style={{ width: `${Math.max(0, (hud.bossBar.hp / hud.bossBar.maxHp) * 100)}%` }}
+                className="h-full w-full origin-left bg-gradient-to-r from-red-600 to-orange-500 transition-transform duration-100"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, hud.bossBar.hp / hud.bossBar.maxHp))})`,
+                }}
               />
             </div>
             {hud.bossBar.shield > 0 && hud.bossBar.maxShield > 0 && (
               <div className="w-full h-1.5 bg-slate-900 rounded-sm overflow-hidden mt-1">
                 <div
-                  className="h-full bg-amber-400 transition-[width] duration-100"
-                  style={{ width: `${Math.max(0, (hud.bossBar.shield / hud.bossBar.maxShield) * 100)}%` }}
+                  className="h-full w-full origin-left bg-amber-400 transition-transform duration-100"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, hud.bossBar.shield / hud.bossBar.maxShield))})`,
+                  }}
                 />
               </div>
             )}
@@ -2001,7 +2046,7 @@ export function BattleView({
       {/* VICTORY / DEFEAT / ENDLESS Summary Modal */}
       {hud?.summary && (hud.phase === 'VICTORY' || hud.phase === 'DEFEAT') && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2 sm:p-4">
-          <div className="w-full max-w-lg max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 bg-[#131b26] border border-slate-700 rounded-xl shadow-2xl space-y-3 sm:space-y-4">
+          <div className="settlement-pop-in w-full max-w-lg max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 bg-[#131b26] border border-amber-400/35 rounded-xl shadow-2xl space-y-3 sm:space-y-4">
             <div className="text-center">
               <h2
                 className={`text-2xl font-bold ${
@@ -2238,4 +2283,4 @@ export function BattleView({
       )}
     </div>
   );
-}
+});

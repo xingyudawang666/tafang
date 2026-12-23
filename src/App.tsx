@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, BookOpen, Infinity as InfinityIcon, Play, RotateCw, SlidersHorizontal, Trophy, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { AchievementToast } from './components/AchievementToast';
+import { GoldenBurstEvent, GoldenCelebrationOverlay } from './components/GoldenCelebrationOverlay';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattleView } from './components/BattleView';
 import { DailyBountyPanel } from './components/DailyBountyPanel';
@@ -241,6 +242,7 @@ export default function App() {
   } | null>(null);
   const [lastCampaignBadges, setLastCampaignBadges] = useState<MilestoneBadgeDef[]>([]);
   const [badgeToastQueue, setBadgeToastQueue] = useState<MilestoneBadgeDef[]>([]);
+  const [goldenBurst, setGoldenBurst] = useState<GoldenBurstEvent | null>(null);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
 
   const activeToastBadge = badgeToastQueue[0] ?? null;
@@ -252,8 +254,23 @@ export default function App() {
     }
     if (lastPlayedToastIdRef.current !== activeToastBadge.id) {
       lastPlayedToastIdRef.current = activeToastBadge.id;
-      sound.unlock();
-      sound.playAchievement(activeToastBadge.tier);
+      const delayMs = screenRef.current === 'PLAYING' ? 220 : 40;
+      const t = window.setTimeout(() => {
+        sound.unlock();
+        sound.playAchievement(activeToastBadge.tier);
+        sound.playGoldenBurst(
+          activeToastBadge.tier === 'mythic' || activeToastBadge.tier === 'gold'
+            ? 'epic'
+            : 'normal'
+        );
+        setGoldenBurst({
+          id: `ach_${activeToastBadge.id}_${Date.now()}`,
+          mode: 'achievement',
+          tier: activeToastBadge.tier,
+          accent: activeToastBadge.accent,
+        });
+      }, delayMs);
+      return () => window.clearTimeout(t);
     }
   }, [activeToastBadge]);
 
@@ -274,26 +291,38 @@ export default function App() {
 
   const bgmScene: BgmScene = screen === 'PLAYING' ? (battleHasBoss ? 'boss' : 'battle') : 'menu';
 
+  const userNavigatedRef = useRef(false);
+  const lastAudioRef = useRef(save.audio);
+  const lastPersistedSaveRef = useRef<SaveProgress | null>(save);
   const screenRef = useRef<ScreenMode>(screen);
   useEffect(() => {
     screenRef.current = screen;
   }, [screen]);
   const saveDebounceRef = useRef<number | null>(null);
 
+  const scheduleIdleClearBattle = useCallback(() => {
+    void clearActiveBattleAsync();
+    const run = () => {
+      clearActiveBattle();
+    };
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(run, { timeout: 1200 });
+    } else {
+      window.setTimeout(run, 120);
+    }
+  }, []);
+
   // Ask browser for persistent storage & check if IndexedDB has a newer battle snapshot
   useEffect(() => {
     requestPersistentStorage();
     let cancelled = false;
     void loadActiveBattleAsync().then((idbSnap) => {
-      if (cancelled || !idbSnap) return;
-      const validStage =
-        idbSnap.stageId === ENDLESS_STAGE.id ||
-        ALL_CAMPAIGN_STAGES.some((s) => s.id === idbSnap.stageId);
-      if (!validStage) {
-        void clearActiveBattleAsync();
-        return;
-      }
-      if (screenRef.current === 'PLAYING') return;
+      if (cancelled || !idbSnap || userNavigatedRef.current || screenRef.current === 'PLAYING') return;
       if (resumeSnapshot && idbSnap.savedAt <= resumeSnapshot.savedAt) return;
       const targetStage =
         idbSnap.stageId === ENDLESS_STAGE.id
@@ -313,10 +342,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    sound.applyAudioSettings(save.audio);
+    if (lastAudioRef.current !== save.audio) {
+      lastAudioRef.current = save.audio;
+      sound.applyAudioSettings(save.audio);
+    }
     if (saveDebounceRef.current !== null) {
       window.clearTimeout(saveDebounceRef.current);
       saveDebounceRef.current = null;
+    }
+    if (lastPersistedSaveRef.current === save) {
+      return;
     }
     if (screen === 'PLAYING') {
       // Buffer progress writes generously mid-battle and run only on idle slices (zero frame stalls!)
@@ -327,6 +362,7 @@ export default function App() {
             if (!res.ok && res.reason === 'offline') {
               setOfflineSaveBlocked(true);
             } else if (res.ok) {
+              lastPersistedSaveRef.current = saveRef.current;
               setOfflineSaveBlocked((prev) => (prev ? false : prev));
             }
           });
@@ -344,12 +380,32 @@ export default function App() {
       }, 4000);
       return;
     }
-    void saveProgressAsync(save);
-    const res = persistSave(save);
-    if (!res.ok && res.reason === 'offline') {
-      setOfflineSaveBlocked(true);
-    } else if (res.ok) {
-      setOfflineSaveBlocked(false);
+    void saveProgressAsync(save).then((res) => {
+      if (!res.ok && res.reason === 'offline') {
+        setOfflineSaveBlocked(true);
+      } else if (res.ok) {
+        lastPersistedSaveRef.current = save;
+        setOfflineSaveBlocked((prev) => (prev ? false : prev));
+      }
+    });
+    // Defer sync localStorage mirror to idle time so settlement exit/navigation never hitches
+    const syncMirror = () => {
+      const res = persistSave(saveRef.current);
+      if (!res.ok && res.reason === 'offline') {
+        setOfflineSaveBlocked(true);
+      } else if (res.ok) {
+        setOfflineSaveBlocked((prev) => (prev ? false : prev));
+      }
+    };
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(syncMirror, { timeout: 1500 });
+    } else {
+      window.setTimeout(syncMirror, 180);
     }
   }, [save, screen]);
 
@@ -660,6 +716,7 @@ export default function App() {
 
   const handleBattleFinish = useCallback(
     (summary: BattleSummary) => {
+      userNavigatedRef.current = true;
       const current = saveRef.current;
       const rxDelta = Math.max(0, summary.reactionsTriggered - (summary.committedReactions ?? 0));
       const shDelta = Math.max(0, summary.shieldsBroken - (summary.committedShields ?? 0));
@@ -785,13 +842,64 @@ export default function App() {
   );
 
   const handleSelectStage = useCallback((stage: StageDef) => {
+    userNavigatedRef.current = true;
     sound.playSelect();
-    clearActiveBattle();
+    scheduleIdleClearBattle();
     setResumeSnapshot(null);
     setLastEndlessMeta(null);
     setLastCampaignBadges([]);
     setActiveStage(stage);
     setScreen('PLAYING');
+  }, [scheduleIdleClearBattle]);
+
+  const handleConsumeSnapshot = useCallback(() => {
+    setResumeSnapshot(null);
+  }, []);
+
+  const handleExitToSelect = useCallback(() => {
+    userNavigatedRef.current = true;
+    flushPendingReactionKills();
+    scheduleIdleClearBattle();
+    setResumeSnapshot(null);
+    setLastCampaignBadges([]);
+    setBattleHasBoss(false);
+    setScreen('STAGE_SELECT');
+  }, [flushPendingReactionKills, scheduleIdleClearBattle]);
+
+  const handleNextStage = useCallback((stage: StageDef) => {
+    userNavigatedRef.current = true;
+    scheduleIdleClearBattle();
+    setResumeSnapshot(null);
+    setLastCampaignBadges([]);
+    setBattleHasBoss(false);
+    setActiveStage(stage);
+  }, [scheduleIdleClearBattle]);
+
+  const handleOpenAudioSettings = useCallback(() => {
+    sound.unlock();
+    sound.playSelect();
+    setShowAudioSettings(true);
+  }, []);
+
+  const handleOpenEncyclopediaFromBattle = useCallback((tab?: EncyclopediaTab) => {
+    setEncyclopediaTab(tab ?? 'reactions');
+  }, []);
+
+  const handleOpenLeaderboard = useCallback(() => {
+    setShowLeaderboard(true);
+  }, []);
+
+  const handleOfflineSaveRejected = useCallback((offline: boolean) => {
+    setOfflineSaveBlocked(offline);
+  }, []);
+
+  const handleGoldenComplete = useCallback((id: string) => {
+    setGoldenBurst((cur) => (cur?.id === id ? null : cur));
+  }, []);
+
+  const handleBackTitle = useCallback(() => {
+    userNavigatedRef.current = true;
+    setScreen('TITLE');
   }, []);
 
   const activeIndex = ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === activeStage.id);
@@ -869,6 +977,7 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 mt-8 [@media(max-height:500px)]:mt-4">
               <button
                 onClick={() => {
+                  userNavigatedRef.current = true;
                   sound.playSelect();
                   setScreen('STAGE_SELECT');
                 }}
@@ -968,7 +1077,7 @@ export default function App() {
         <StageSelectView
           save={save}
           onSelectStage={handleSelectStage}
-          onBackTitle={() => setScreen('TITLE')}
+          onBackTitle={handleBackTitle}
           onOpenEncyclopedia={(tab) => setEncyclopediaTab(tab ?? 'operators')}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
           onOpenAudioSettings={() => {
@@ -991,38 +1100,19 @@ export default function App() {
           lastEndlessMeta={lastEndlessMeta}
           lastCampaignBadges={lastCampaignBadges}
           initialSnapshot={resumeSnapshot}
-          onConsumeSnapshot={() => setResumeSnapshot(null)}
+          onConsumeSnapshot={handleConsumeSnapshot}
           onBattleFinish={handleBattleFinish}
           onLiveBattleMilestoneCheck={handleLiveBattleMilestoneCheck}
           onLiveReactionKills={handleLiveReactionKills}
-          onExitToSelect={() => {
-            flushPendingReactionKills();
-            clearActiveBattle();
-            void clearActiveBattleAsync();
-            setResumeSnapshot(null);
-            setLastCampaignBadges([]);
-            setBattleHasBoss(false);
-            setScreen('STAGE_SELECT');
-          }}
-          onNextStage={(stage) => {
-            clearActiveBattle();
-            void clearActiveBattleAsync();
-            setResumeSnapshot(null);
-            setLastCampaignBadges([]);
-            setBattleHasBoss(false);
-            setActiveStage(stage);
-          }}
+          onExitToSelect={handleExitToSelect}
+          onNextStage={handleNextStage}
           onToggleMute={handleToggleMute}
-          onOpenAudioSettings={() => {
-            sound.unlock();
-            sound.playSelect();
-            setShowAudioSettings(true);
-          }}
+          onOpenAudioSettings={handleOpenAudioSettings}
           isAudioSettingsOpen={showAudioSettings}
           onBossPresenceChange={setBattleHasBoss}
-          onOpenEncyclopedia={(tab) => setEncyclopediaTab(tab ?? 'reactions')}
-          onOpenLeaderboard={() => setShowLeaderboard(true)}
-          onOfflineSaveRejected={(offline) => setOfflineSaveBlocked(offline)}
+          onOpenEncyclopedia={handleOpenEncyclopediaFromBattle}
+          onOpenLeaderboard={handleOpenLeaderboard}
+          onOfflineSaveRejected={handleOfflineSaveRejected}
         />
       )}
 
@@ -1080,6 +1170,12 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {/* Full-Screen Golden Light Celebration Overlay (achievement unlock) */}
+      <GoldenCelebrationOverlay
+        event={goldenBurst}
+        onComplete={handleGoldenComplete}
+      />
 
       {/* Top-Right Achievement Unlock Toast (non-interrupting, animated + SFX) */}
       {activeToastBadge && (

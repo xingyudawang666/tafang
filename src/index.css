@@ -291,8 +291,155 @@
   .achievement-sheen,
   .achievement-emblem-pop,
   .achievement-ring,
-  .achievement-drain {
+  .achievement-drain,
+  .golden-wash-burst,
+  .golden-wash-soft,
+  .golden-rays-spin,
+  .golden-rays-soft,
+  .golden-ring-primary,
+  .golden-ring-secondary,
+  .golden-edge-flash,
+  .golden-sparkle,
+  .settlement-pop-in,
+  .collection-card-glow {
     animation: none !important;
   }
 }
+
+/* Full-screen golden light VFX (compositor-only: transform & opacity) */
+@keyframes golden-wash-kf {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24);
+  }
+}
+
+@keyframes golden-rays-kf {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.58) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.95) rotate(12deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.28) rotate(48deg);
+  }
+}
+
+@keyframes golden-ring-expand {
+  0% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.28);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(5.4);
+  }
+}
+
+@keyframes golden-edge-kf {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.2);
+  }
+  20% {
+    opacity: 0.95;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.1);
+  }
+}
+
+@keyframes golden-sparkle-burst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.25) rotate(var(--sp-rot, 45deg));
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(calc(var(--sp-dx, 0px) * 0.3), calc(var(--sp-dy, 0px) * 0.3), 0)
+      scale(1.25) rotate(calc(var(--sp-rot, 45deg) + 45deg));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--sp-dx, 0px), var(--sp-dy, 0px), 0)
+      scale(0.15) rotate(calc(var(--sp-rot, 45deg) + 180deg));
+  }
+}
+
+@keyframes settlement-pop-kf {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes collection-glow-kf {
+  0% {
+    opacity: 0.85;
+    transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+  }
+}
+
+.golden-wash-burst {
+  animation: golden-wash-kf 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.golden-wash-soft {
+  animation: golden-wash-kf 980ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.golden-rays-spin {
+  animation: golden-rays-kf 1650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.golden-rays-soft {
+  animation: golden-rays-kf 1020ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.golden-ring-primary {
+  animation: golden-ring-expand 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.golden-ring-secondary {
+  animation: golden-ring-expand 1350ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+
+.golden-edge-flash {
+  animation: golden-edge-kf 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.golden-sparkle {
+  animation: golden-sparkle-burst 1100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.settlement-pop-in {
+  animation: settlement-pop-kf 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.collection-card-glow {
+  animation: collection-glow-kf 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 

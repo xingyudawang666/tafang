@@ -72,38 +72,52 @@ export function AchievementToast({
       }`}
     >
       <div
-        className={`pointer-events-auto relative w-[min(86vw,336px)] [@media(max-height:500px)]:w-[min(80vw,296px)] overflow-hidden rounded-xl border bg-[#101826]/96 shadow-2xl ${
+        className={`pointer-events-auto relative w-[min(86vw,344px)] [@media(max-height:500px)]:w-[min(80vw,300px)] overflow-hidden rounded-xl border bg-[#101826]/96 ${
           exiting ? 'achievement-exit' : 'achievement-enter'
         }`}
         style={{
-          borderColor: `${badge.accent}99`,
-          boxShadow: `0 16px 36px -8px rgba(0, 0, 0, 0.72), 0 0 24px -6px ${badge.accent}55`,
+          borderColor: badge.tier === 'mythic' || badge.tier === 'gold' ? '#FBBF24' : `${badge.accent}CC`,
+          boxShadow: `0 12px 28px -8px rgba(0, 0, 0, 0.72), 0 0 0 1px ${badge.accent}44 inset`,
         }}
       >
-        {/* Top glowing accent hairline */}
+        {/* Top glowing golden accent hairline */}
         <div
-          className="h-0.5 w-full"
+          className="h-[3px] w-full"
           style={{
-            background: `linear-gradient(90deg, transparent 0%, ${badge.accent} 45%, #F8FAFC 50%, ${badge.accent} 55%, transparent 100%)`,
+            background: `linear-gradient(90deg, transparent 0%, #F59E0B 18%, #FEF9C3 50%, #F59E0B 82%, transparent 100%)`,
           }}
         />
 
-        {/* Diagonal metallic light sheen sweep */}
+        {/* Subtle golden interior glow backdrop */}
         <div
           aria-hidden="true"
-          className="achievement-sheen pointer-events-none absolute inset-y-0 left-0 w-24"
+          className="pointer-events-none absolute inset-0"
           style={{
-            background: `linear-gradient(90deg, transparent 0%, ${badge.accent}28 45%, rgba(255,255,255,0.22) 52%, transparent 100%)`,
+            background: `radial-gradient(circle at 16% 50%, ${badge.accent}28 0%, transparent 56%)`,
+          }}
+        />
+
+        {/* Diagonal metallic golden light sheen sweep */}
+        <div
+          aria-hidden="true"
+          className="achievement-sheen pointer-events-none absolute inset-y-0 left-0 w-28"
+          style={{
+            background: `linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.34) 40%, rgba(254,249,195,0.42) 52%, transparent 100%)`,
           }}
         />
 
         <div className="relative flex items-center gap-3 p-3 [@media(max-height:500px)]:p-2">
-          {/* Emblem with pop & radiant ring */}
+          {/* Emblem with pop & dual radiant rings */}
           <div className="relative flex items-center justify-center shrink-0">
             <span
               aria-hidden="true"
               className="achievement-ring pointer-events-none absolute inset-0 rounded-full border-2"
-              style={{ borderColor: badge.accent }}
+              style={{ borderColor: '#FEF08A' }}
+            />
+            <span
+              aria-hidden="true"
+              className="achievement-ring pointer-events-none absolute inset-0 rounded-full border"
+              style={{ borderColor: badge.accent, animationDelay: '240ms' }}
             />
             <div className="achievement-emblem-pop relative">
               <BadgeEmblem

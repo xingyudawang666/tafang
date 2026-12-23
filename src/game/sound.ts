@@ -1,6 +1,6 @@
 import { AudioSettings, BgmScene, ElementType, MilestoneTier, ReactionId } from './types';
 
-const MAX_ACTIVE_VOICES = 8;
+const MAX_ACTIVE_VOICES = 18;
 const MAX_BGM_VOICES = 4;
 
 const DEFAULT_AUDIO: AudioSettings = {
@@ -500,33 +500,81 @@ class SoundEngine {
   }
 
   playVictory() {
+    if (!this.canPlay('victory', 250)) return;
+    // Warm triumph triad + crystalline rising flourish
     const notes = [523.25, 659.25, 783.99, 1046.5];
+    this.tone(130.81, 130.81, 0.72, 'sine', 0.09, 0);
     notes.forEach((n, i) => {
-      this.tone(n, n * 1.01, 0.32, 'triangle', 0.08, i * 0.1);
+      const delay = i * 0.095;
+      this.tone(n, n * 1.008, 0.38, 'triangle', 0.085, delay);
+      this.tone(n * 2, n * 2.01, 0.24, 'sine', 0.028, delay + 0.02);
     });
   }
 
   playDefeat() {
+    if (!this.canPlay('defeat', 250)) return;
     const notes = [330, 293.66, 261.63, 196];
+    this.tone(110, 82.41, 0.75, 'triangle', 0.075, 0);
     notes.forEach((n, i) => {
-      this.tone(n, n * 0.96, 0.35, 'sawtooth', 0.06, i * 0.14);
+      this.tone(n, n * 0.96, 0.38, 'sawtooth', 0.055, i * 0.14);
     });
   }
 
   playAchievement(tier: MilestoneTier = 'silver') {
-    if (!this.canPlay('achievement', 180)) return;
-    // Ascending crystalline chime fanfare (respects SFX & Master volume/mute)
+    if (!this.canPlay('achievement', 160)) return;
+    // Lush harmonic fanfare: warm bass pedal + ascending harp arpeggio + shimmering high bells
     const arpeggio =
       tier === 'mythic'
-        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+        ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98]
         : tier === 'gold'
         ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
-        : [523.25, 659.25, 783.99, 1046.5];
+        : tier === 'silver'
+        ? [440, 554.37, 659.25, 880, 1108.73]
+        : [392, 493.88, 587.33, 783.99];
+
+    // Grounded warm chord pad
+    this.tone(arpeggio[0] * 0.25, arpeggio[0] * 0.25, 0.95, 'sine', tier === 'mythic' ? 0.11 : 0.085, 0);
+    this.tone(arpeggio[0] * 0.5, arpeggio[0] * 0.5, 0.72, 'triangle', 0.055, 0.02);
+
     arpeggio.forEach((freq, idx) => {
-      const delay = idx * 0.068;
-      this.tone(freq, freq * 1.006, 0.28, 'triangle', 0.085, delay);
-      this.tone(freq * 2, freq * 2.01, 0.2, 'sine', 0.032, delay + 0.015);
+      const delay = idx * (tier === 'mythic' ? 0.062 : 0.068);
+      this.tone(freq, freq * 1.005, 0.36, 'triangle', 0.088, delay);
+      this.tone(freq * 2, freq * 2.012, 0.26, 'sine', 0.036, delay + 0.015);
     });
+
+    // Radiant crowning bell shimmer on the apex note
+    const peak = arpeggio[arpeggio.length - 1];
+    const peakDelay = arpeggio.length * 0.062 + 0.04;
+    this.tone(peak, peak * 1.004, 0.58, 'sine', 0.065, peakDelay);
+    this.tone(peak * 1.5, peak * 1.508, 0.42, 'sine', 0.03, peakDelay + 0.03);
+  }
+
+  playCollectionReveal(rarity: 'common' | 'rare' | 'epic' | 'boss' = 'common') {
+    if (!this.canPlay('collection', 90)) return;
+    // Crisp crystalline encyclopedia reveal chime
+    const notes =
+      rarity === 'boss'
+        ? [587.33, 880, 1174.66, 1760]
+        : rarity === 'epic'
+        ? [523.25, 783.99, 1046.5, 1567.98]
+        : rarity === 'rare'
+        ? [523.25, 659.25, 1046.5]
+        : [587.33, 880];
+
+    notes.forEach((freq, idx) => {
+      const delay = idx * 0.048;
+      this.tone(freq, freq * 1.005, rarity === 'boss' ? 0.34 : 0.22, 'sine', 0.065, delay);
+      if (rarity === 'boss' || rarity === 'epic') {
+        this.tone(freq * 2, freq * 2.01, 0.18, 'triangle', 0.022, delay + 0.012);
+      }
+    });
+  }
+
+  playGoldenBurst(intensity: 'normal' | 'epic' = 'normal') {
+    if (!this.canPlay('golden_burst', 140)) return;
+    const base = intensity === 'epic' ? 392 : 440;
+    this.tone(base * 0.5, base, 0.42, 'triangle', 0.055, 0);
+    this.tone(base * 2, base * 3, 0.48, 'sine', intensity === 'epic' ? 0.05 : 0.034, 0.06);
   }
 
   playSelect() {

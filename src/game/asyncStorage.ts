@@ -352,6 +352,6 @@ export async function clearActiveBattleAsync(): Promise<void> {
 }
 
 export function saveProgressAsync(save: SaveProgress): Promise<SaveResult> {
-  // Always run through the zero-copy latest-wins double buffer so progress updates never block frames
-  return enqueueBufferedPut(IDB_SAVE_KEY, JSON.stringify(save), save);
+  // Pass plain object to Worker via structuredClone (avoids main-thread JSON.stringify + TextEncoder stalls)
+  return enqueueBufferedPut(IDB_SAVE_KEY, undefined, save);
 }

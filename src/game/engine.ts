@@ -3233,8 +3233,36 @@ export class GameEngine {
     sound.playReaction('crystallize');
   }
 
+  private releaseTransientEffectsForSettlement() {
+    while (this.projectiles.length > 0) {
+      const p = this.projectiles.pop()!;
+      if (this.projectilePool.length < POOL_CAP_PROJECTILES) this.projectilePool.push(p);
+    }
+    while (this.arcs.length > 0) {
+      const a = this.arcs.pop()!;
+      if (this.arcPool.length < POOL_CAP_ARCS) this.arcPool.push(a);
+    }
+    while (this.rings.length > 0) {
+      const r = this.rings.pop()!;
+      if (this.ringPool.length < POOL_CAP_RINGS) this.ringPool.push(r);
+    }
+    while (this.flashes.length > 0) {
+      const f = this.flashes.pop()!;
+      if (this.flashPool.length < POOL_CAP_FLASHES) this.flashPool.push(f);
+    }
+    while (this.particles.length > 0) {
+      const pt = this.particles.pop()!;
+      if (this.particlePool.length < POOL_CAP_PARTICLES) this.particlePool.push(pt);
+    }
+    while (this.texts.length > 0) {
+      const tx = this.texts.pop()!;
+      if (this.textPool.length < POOL_CAP_TEXTS) this.textPool.push(tx);
+    }
+  }
+
   private finishBattle(victory: boolean) {
     this.phase = victory ? 'VICTORY' : 'DEFEAT';
+    this.releaseTransientEffectsForSettlement();
     if (victory) {
       sound.playVictory();
     } else {
@@ -4002,6 +4030,10 @@ export class GameEngine {
     return true;
   }
 
+  getOperatorByUid(uid: number): ActiveOperator | undefined {
+    return this.opByUid.get(uid);
+  }
+
   getHudSnapshot(): HudSnapshot {
     const deployedDefIds: Record<string, number> = {};
     const deployedCounts: Record<string, number> = {};
@@ -4010,8 +4042,8 @@ export class GameEngine {
       deployedCounts[op.defId] = (deployedCounts[op.defId] ?? 0) + 1;
     }
 
-    const selOp = this.selectedOpUid !== null ? this.operators.find((o) => o.uid === this.selectedOpUid) ?? null : null;
-    const selEn = this.selectedEnemyUid !== null ? this.enemies.find((e) => e.uid === this.selectedEnemyUid) ?? null : null;
+    const selOp = this.selectedOpUid !== null ? this.opByUid.get(this.selectedOpUid) ?? null : null;
+    const selEn = this.selectedEnemyUid !== null ? this.enemyByUid.get(this.selectedEnemyUid) ?? null : null;
     const boss = this.enemies.find((e) => ENEMIES[e.defId].isBoss) ?? null;
     const selTile = selOp ? this.getTileFeature(selOp.row, selOp.col) : undefined;
 

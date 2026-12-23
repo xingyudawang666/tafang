@@ -221,16 +221,20 @@ export function isStageUnlocked(stageIndex: number, stageStars: Record<string, n
   return (stageStars[prevId] ?? 0) >= 1;
 }
 
-export function saveActiveBattle(snapshot: SerializedBattleState): SaveResult {
+export function saveActiveBattleRaw(rawJson: string): SaveResult {
   if (!isOnline()) {
     return { ok: false, reason: 'offline' };
   }
   try {
-    localStorage.setItem(ACTIVE_BATTLE_KEY, JSON.stringify(snapshot));
+    localStorage.setItem(ACTIVE_BATTLE_KEY, rawJson);
     return { ok: true };
   } catch {
     return { ok: false, reason: 'error' };
   }
+}
+
+export function saveActiveBattle(snapshot: SerializedBattleState): SaveResult {
+  return saveActiveBattleRaw(JSON.stringify(snapshot));
 }
 
 export function loadActiveBattle(): SerializedBattleState | null {
