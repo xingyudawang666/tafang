@@ -17,12 +17,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -37,7 +37,7 @@ jobs:
         run: npx electron-builder --config electron-builder.json --win portable --publish never
 
       - name: Upload EXE artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ElementFrontline-Windows-Portable-EXE
           path: release/*.exe
@@ -45,7 +45,7 @@ jobs:
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release/*.exe
           generate_release_notes: true
