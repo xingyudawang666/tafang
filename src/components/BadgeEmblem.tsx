@@ -94,6 +94,46 @@ export function BadgeEmblem({ badge, unlocked, className = 'w-12 h-12' }: BadgeE
           fill={unlocked ? badge.accent : '#475569'}
         />
       )}
+      {badge.id === 'ch1_first' && (
+        <g stroke={inner} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M20 40 V17 H36 L32 22.5 L36 28 H20" fill={unlocked ? `${badge.accent}55` : 'none'} />
+        </g>
+      )}
+      {badge.id === 'ch1_boss' && (
+        <g>
+          <path
+            d="M28 15 C33 21 36 25 36 31 C36 36 32.5 40 28 40 C23.5 40 20 36 20 31 C20 26 23 22 26 19 C26 23 28 24 29 22 Z"
+            fill={unlocked ? badge.accent : '#475569'}
+          />
+          <circle cx="28" cy="32" r="3" fill={inner} />
+        </g>
+      )}
+      {badge.id === 'ch2_boss' && (
+        <path
+          d="M30 14 L20 29 H27 L25 42 L36 26 H29 Z"
+          fill={unlocked ? badge.accent : '#475569'}
+          stroke={inner}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+      )}
+      {badge.id === 'ch3_boss' && (
+        <g>
+          <path
+            d="M28 13 L31.5 24.5 L43 28 L31.5 31.5 L28 43 L24.5 31.5 L13 28 L24.5 24.5 Z"
+            fill={unlocked ? badge.accent : '#475569'}
+          />
+          <circle cx="28" cy="28" r="3.5" fill={inner} />
+        </g>
+      )}
+      {(badge.id === 'stars_30' || badge.id === 'stars_45') && (
+        <g fill={unlocked ? badge.accent : '#475569'}>
+          <path d="M28 14 L30.2 19.6 L36 20 L31.5 23.6 L33 29.4 L28 26.2 L23 29.4 L24.5 23.6 L20 20 L25.8 19.6 Z" />
+          <circle cx="19" cy="35.5" r="2.6" fill={inner} />
+          <circle cx="28" cy="37.5" r="2.8" fill={inner} />
+          <circle cx="37" cy="35.5" r="2.6" fill={inner} />
+        </g>
+      )}
     </svg>
   );
 }

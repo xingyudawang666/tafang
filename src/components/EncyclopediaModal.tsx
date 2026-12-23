@@ -251,7 +251,7 @@ export function EncyclopediaModal({
               {/* Badges Grid */}
               <div>
                 <div className="flex items-baseline justify-between mb-3">
-                  <h3 className="text-sm font-bold text-slate-100">无尽里程碑成就徽章</h3>
+                  <h3 className="text-sm font-bold text-slate-100">档案成就徽章（战役章节 & 无尽裂隙）</h3>
                   <span className="text-xs text-slate-400 font-mono tabular-nums">
                     已解锁 {unlockedCount} / {ENDLESS_MILESTONES.length}
                   </span>
@@ -262,7 +262,7 @@ export function EncyclopediaModal({
                     const unlocked = save.unlockedAchievements.includes(badge.id);
                     const current = Math.min(
                       badge.target,
-                      getMilestoneProgress(badge, save.endlessStats)
+                      getMilestoneProgress(badge, save.endlessStats, save.stageStars)
                     );
                     const pct = Math.min(100, Math.round((current / badge.target) * 100));
                     const isEquipped = save.equippedTitle === badge.titleReward;

@@ -1,7 +1,7 @@
-import { AudioSettings, BgmScene, ElementType, ReactionId } from './types';
+import { AudioSettings, BgmScene, ElementType, MilestoneTier, ReactionId } from './types';
 
-const MAX_ACTIVE_VOICES = 14;
-const MAX_BGM_VOICES = 6;
+const MAX_ACTIVE_VOICES = 8;
+const MAX_BGM_VOICES = 4;
 
 const DEFAULT_AUDIO: AudioSettings = {
   masterVolume: 0.85,
@@ -410,7 +410,8 @@ class SoundEngine {
   }
 
   playHit(element: ElementType) {
-    if (!this.canPlay(`hit_${element}`, 65)) return;
+    if (!this.canPlay('hit_global', 95)) return;
+    if (!this.canPlay(`hit_${element}`, 145)) return;
     switch (element) {
       case 'pyro':
         this.tone(240, 120, 0.09, 'sawtooth', 0.04);
@@ -436,7 +437,7 @@ class SoundEngine {
   }
 
   playReaction(id: ReactionId) {
-    if (!this.canPlay(`rx_${id}`, 110)) return;
+    if (!this.canPlay(`rx_${id}`, 160)) return;
     switch (id) {
       case 'overload':
         this.tone(190, 55, 0.25, 'sawtooth', 0.1);
@@ -509,6 +510,22 @@ class SoundEngine {
     const notes = [330, 293.66, 261.63, 196];
     notes.forEach((n, i) => {
       this.tone(n, n * 0.96, 0.35, 'sawtooth', 0.06, i * 0.14);
+    });
+  }
+
+  playAchievement(tier: MilestoneTier = 'silver') {
+    if (!this.canPlay('achievement', 180)) return;
+    // Ascending crystalline chime fanfare (respects SFX & Master volume/mute)
+    const arpeggio =
+      tier === 'mythic'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+        : tier === 'gold'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : [523.25, 659.25, 783.99, 1046.5];
+    arpeggio.forEach((freq, idx) => {
+      const delay = idx * 0.068;
+      this.tone(freq, freq * 1.006, 0.28, 'triangle', 0.085, delay);
+      this.tone(freq * 2, freq * 2.01, 0.2, 'sine', 0.032, delay + 0.015);
     });
   }
 

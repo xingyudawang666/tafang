@@ -1,5 +1,12 @@
-import { OPERATORS } from './data';
-import { AudioSettings, EndlessCareerStats, EndlessScoreEntry, SaveProgress, SerializedBattleState } from './types';
+import { OPERATORS, createDailyBountyState, getLocalDateKey } from './data';
+import {
+  AudioSettings,
+  DailyBountyState,
+  EndlessCareerStats,
+  EndlessScoreEntry,
+  SaveProgress,
+  SerializedBattleState,
+} from './types';
 
 const STORAGE_KEY = 'element_frontline_save_v1';
 const ACTIVE_BATTLE_KEY = 'element_frontline_active_battle_v1';
@@ -48,6 +55,8 @@ export function createDefaultEndlessStats(): EndlessCareerStats {
     totalReactions: 0,
     totalShieldsBroken: 0,
     totalBuffsPicked: 0,
+    totalEliteKills: 0,
+    totalArcaneCrystals: 0,
   };
 }
 
@@ -71,6 +80,7 @@ export function createDefaultSave(): SaveProgress {
     unlockedAchievements: [],
     endlessStats: createDefaultEndlessStats(),
     endlessLeaderboard: [],
+    dailyBounties: createDailyBountyState(),
   };
 }
 
@@ -107,9 +117,46 @@ export function loadSave(): SaveProgress {
         rawStats?.totalBuffsPicked ?? 0,
         board.reduce((s, r) => s + (r.buffCount ?? 0), 0)
       ),
+      totalEliteKills: Math.max(
+        rawStats?.totalEliteKills ?? 0,
+        board.reduce((s, r) => s + (r.eliteKills ?? 0), 0)
+      ),
+      totalArcaneCrystals: Math.max(
+        rawStats?.totalArcaneCrystals ?? 0,
+        board.reduce((s, r) => s + (r.arcaneCrystals ?? 0), 0)
+      ),
     };
 
     const audio = normalizeAudioSettings(parsed.audio, parsed.muted);
+    const todayKey = getLocalDateKey();
+    const freshBounties = createDailyBountyState(todayKey);
+    let dailyBounties: DailyBountyState = freshBounties;
+    if (
+      parsed.dailyBounties &&
+      parsed.dailyBounties.dateKey === todayKey &&
+      Array.isArray(parsed.dailyBounties.tasks)
+    ) {
+      const savedMap = new Map(
+        parsed.dailyBounties.tasks
+          .filter((t) => t && typeof t.id === 'string')
+          .map((t) => [t.id, t])
+      );
+      dailyBounties = {
+        dateKey: todayKey,
+        tasks: freshBounties.tasks.map((defTask) => {
+          const existing = savedMap.get(defTask.id);
+          return {
+            id: defTask.id,
+            progress:
+              existing && typeof existing.progress === 'number' && Number.isFinite(existing.progress)
+                ? Math.max(0, Math.floor(existing.progress))
+                : 0,
+            claimed: Boolean(existing?.claimed),
+          };
+        }),
+      };
+    }
+
     return {
       gold: typeof parsed.gold === 'number' ? parsed.gold : base.gold,
       xp: typeof parsed.xp === 'number' ? parsed.xp : base.xp,
@@ -133,6 +180,7 @@ export function loadSave(): SaveProgress {
         : [],
       endlessStats,
       endlessLeaderboard: board,
+      dailyBounties,
     };
   } catch {
     return createDefaultSave();

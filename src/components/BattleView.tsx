@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -23,6 +23,7 @@ import {
 import {
   ELEMENT_META,
   ELEMENTAL_RESONANCES,
+  ELITE_AFFIX_BY_ID,
   ENDLESS_BUFF_BY_ID,
   ENEMIES,
   OPERATORS,
@@ -30,6 +31,8 @@ import {
   REACTION_BY_ID,
   SKILL_HOTKEYS,
   TACTICAL_BONDS,
+  TEMP_DROP_BUFF_BY_ID,
+  detectPreferredGridRows,
   getNewSynergiesIfDeployed,
 } from '../game/data';
 import { GameEngine } from '../game/engine';
@@ -41,6 +44,11 @@ import {
 } from '../game/renderer';
 import { sound } from '../game/sound';
 import { clearActiveBattle, saveActiveBattle } from '../game/storage';
+import {
+  clearActiveBattleAsync,
+  saveActiveBattleAsync,
+  saveActiveBattleJsonAsync,
+} from '../game/asyncStorage';
 import {
   BattleSummary,
   EndlessBuffRarity,
@@ -67,7 +75,16 @@ interface BattleViewProps {
     newlyUnlocked?: MilestoneBadgeDef[];
     crystalsEarned?: number;
   } | null;
+  lastCampaignBadges?: MilestoneBadgeDef[];
   onBattleFinish: (summary: BattleSummary) => void;
+  onLiveBattleMilestoneCheck?: (progress: {
+    isEndless: boolean;
+    waveReached: number;
+    score: number;
+    reactionsDelta: number;
+    shieldsDelta: number;
+  }) => boolean;
+  onLiveReactionKills?: (deltas: Partial<Record<ReactionId, number>>) => void;
   onExitToSelect: () => void;
   onNextStage: (stage: StageDef) => void;
   onToggleMute: () => void;
@@ -92,7 +109,10 @@ export function BattleView({
   save,
   nextStage,
   lastEndlessMeta,
+  lastCampaignBadges = [],
   onBattleFinish,
+  onLiveBattleMilestoneCheck,
+  onLiveReactionKills,
   onExitToSelect,
   onNextStage,
   onToggleMute,
@@ -106,10 +126,16 @@ export function BattleView({
   onOfflineSaveRejected,
 }: BattleViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
-  const layoutRef = useRef<BoardLayout>(computeBoardLayout(1280, 520));
+  const layoutRef = useRef<BoardLayout>(computeBoardLayout(1280, 520, detectPreferredGridRows()));
   const hoverCellRef = useRef<{ row: number; col: number } | null>(null);
+  const hoverBufRef = useRef<{ row: number; col: number; deployingDefId: string }>({
+    row: -1,
+    col: -1,
+    deployingDefId: '',
+  });
   const deployingRef = useRef<string | null>(null);
   const finishReportedRef = useRef(false);
   const skipAutosaveRef = useRef(false);
@@ -129,6 +155,56 @@ export function BattleView({
   const [recoveredRun, setRecoveredRun] = useState(false);
   const needsRedrawRef = useRef(true);
   const deferredSaveTimerRef = useRef<number | null>(null);
+  const saveStepRef = useRef<(() => string | null) | null>(null);
+  const battleDirtyRef = useRef(false);
+
+  const deployedKey = hud
+    ? OPERATORS.map((op) => hud.deployedCounts[op.id] ?? 0).join(',')
+    : '';
+  const newSynergiesByOp = useMemo(() => {
+    const counts = hud?.deployedCounts ?? {};
+    const out: Record<string, string[]> = {};
+    for (const op of OPERATORS) {
+      out[op.id] = getNewSynergiesIfDeployed(counts, op.id);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deployedKey]);
+
+  const unifiedSkillStats = useMemo(() => {
+    const list = hud?.deployedQuickList;
+    if (!list || list.length === 0) {
+      return {
+        deployedCount: 0,
+        readyCount: 0,
+        activeCount: 0,
+        maxActiveLeft: 0,
+        minCdLeft: Infinity,
+      };
+    }
+    let readyCount = 0;
+    let activeCount = 0;
+    let maxActiveLeft = 0;
+    let minCdLeft = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (item.skillActiveLeft > 0) {
+        activeCount++;
+        if (item.skillActiveLeft > maxActiveLeft) maxActiveLeft = item.skillActiveLeft;
+      } else if (item.skillCdLeft <= 0) {
+        readyCount++;
+      } else if (item.skillCdLeft < minCdLeft) {
+        minCdLeft = item.skillCdLeft;
+      }
+    }
+    return {
+      deployedCount: list.length,
+      readyCount,
+      activeCount,
+      maxActiveLeft,
+      minCdLeft,
+    };
+  }, [hud?.deployedQuickList]);
 
   useEffect(() => {
     deployingRef.current = deployingDefId;
@@ -152,7 +228,16 @@ export function BattleView({
     offlineCbRef.current = onOfflineSaveRejected;
   }, [onOfflineSaveRejected]);
 
-  const persistCurrentBattle = useCallback(() => {
+  const liveMilestoneCbRef = useRef(onLiveBattleMilestoneCheck);
+  useEffect(() => {
+    liveMilestoneCbRef.current = onLiveBattleMilestoneCheck;
+  }, [onLiveBattleMilestoneCheck]);
+  const liveReactionKillsCbRef = useRef(onLiveReactionKills);
+  useEffect(() => {
+    liveReactionKillsCbRef.current = onLiveReactionKills;
+  }, [onLiveReactionKills]);
+
+  const persistCurrentBattle = useCallback((flushSyncOnExit = false) => {
     if (deferredSaveTimerRef.current !== null) {
       window.clearTimeout(deferredSaveTimerRef.current);
       deferredSaveTimerRef.current = null;
@@ -160,41 +245,79 @@ export function BattleView({
     const eng = engineRef.current;
     if (!eng || skipAutosaveRef.current) return;
     if (eng.phase === 'VICTORY' || eng.phase === 'DEFEAT') {
+      saveStepRef.current = null;
       clearActiveBattle();
+      void clearActiveBattleAsync();
+      battleDirtyRef.current = false;
       return;
     }
-    const res = saveActiveBattle(eng.serializeSnapshot());
-    if (!res.ok && res.reason === 'offline') {
-      offlineCbRef.current?.(true);
-    } else if (res.ok) {
-      offlineCbRef.current?.(false);
+    if (flushSyncOnExit) {
+      // Cancel any in-flight sliced job and flush one authoritative snapshot synchronously on tab hide/exit
+      saveStepRef.current = null;
+      battleDirtyRef.current = false;
+      const snap = eng.serializeSnapshot();
+      void saveActiveBattleAsync(snap).then((res) => {
+        if (!res.ok && res.reason === 'offline') {
+          offlineCbRef.current?.(true);
+        } else if (res.ok) {
+          offlineCbRef.current?.(false);
+        }
+      });
+      const res = saveActiveBattle(snap);
+      if (!res.ok && res.reason === 'offline') {
+        offlineCbRef.current?.(true);
+      }
+      return;
     }
+    // Start a non-blocking, time-sliced buffered save job that runs alongside gameplay (zero frame stalls!)
+    battleDirtyRef.current = false;
+    saveStepRef.current = eng.createBufferedSnapshotStep(14);
   }, []);
 
   const scheduleDeferredBattleSave = useCallback(() => {
+    battleDirtyRef.current = true;
     if (skipAutosaveRef.current || deferredSaveTimerRef.current !== null) return;
     deferredSaveTimerRef.current = window.setTimeout(() => {
       deferredSaveTimerRef.current = null;
-      persistCurrentBattle();
-    }, 60);
+      persistCurrentBattle(false);
+    }, 1200);
   }, [persistCurrentBattle]);
 
   const initEngine = useCallback((useSnapshot?: SerializedBattleState | null) => {
     finishReportedRef.current = false;
     skipAutosaveRef.current = false;
-    const engine = new GameEngine(stage, levelsRef.current, (summary) => {
-      skipAutosaveRef.current = true;
-      clearActiveBattle();
-      if (!finishReportedRef.current) {
-        finishReportedRef.current = true;
-        finishCbRef.current(summary);
-      }
-    });
+    battleDirtyRef.current = false;
+    saveStepRef.current = null;
+    const preferredRows = detectPreferredGridRows();
+    const engine = new GameEngine(
+      stage,
+      levelsRef.current,
+      (summary) => {
+        skipAutosaveRef.current = true;
+        saveStepRef.current = null;
+        clearActiveBattle();
+        void clearActiveBattleAsync();
+        if (!finishReportedRef.current) {
+          finishReportedRef.current = true;
+          finishCbRef.current(summary);
+        }
+      },
+      preferredRows
+    );
     let didRestore = false;
     if (useSnapshot && useSnapshot.stageId === stage.id) {
       didRestore = engine.restoreSnapshot(useSnapshot);
     }
     engineRef.current = engine;
+    const container = containerRef.current;
+    if (container) {
+      layoutRef.current = computeBoardLayout(
+        Math.max(320, container.clientWidth),
+        Math.max(200, container.clientHeight),
+        engine.gridRows
+      );
+      needsRedrawRef.current = true;
+    }
     setRecoveredRun(didRestore);
     setDeployingDefId(null);
     setShowTip(!didRestore);
@@ -202,14 +325,9 @@ export function BattleView({
     if (didRestore) {
       consumeSnapRef.current?.();
     } else {
-      const res = saveActiveBattle(engine.serializeSnapshot());
-      if (!res.ok && res.reason === 'offline') {
-        offlineCbRef.current?.(true);
-      } else if (res.ok) {
-        offlineCbRef.current?.(false);
-      }
+      scheduleDeferredBattleSave();
     }
-  }, [stage]);
+  }, [stage, scheduleDeferredBattleSave]);
 
   useEffect(() => {
     const snap = initialSnapRef.current;
@@ -220,11 +338,11 @@ export function BattleView({
   // Persist snapshot strictly when leaving/hiding the page (never on becoming visible)
   useEffect(() => {
     const handleUnload = () => {
-      persistCurrentBattle();
+      persistCurrentBattle(true);
     };
     const handleVisibilitySave = () => {
       if (document.visibilityState === 'hidden') {
-        persistCurrentBattle();
+        persistCurrentBattle(true);
       }
     };
     window.addEventListener('pagehide', handleUnload);
@@ -241,13 +359,20 @@ export function BattleView({
     };
   }, [persistCurrentBattle]);
 
-  // Main animation loop (fixed-safe dt + throttled React HUD + opaque canvas + off-loop deferred autosave)
+  // Main animation loop (60Hz fixed timestep accumulator + decoupled render + sliced buffered autosave)
   useEffect(() => {
+    const FIXED_STEP = 1 / 60;
+    const MAX_FRAME_DT = 0.2;
+    const MAX_STEPS_PER_FRAME = 4;
+
     let rafId = 0;
     let lastTime = performance.now();
+    let accumulator = 0;
     let hudTimer = 0;
     let saveTimer = 0;
     let lastSavedWave = -1;
+    let lastMilestoneWave = -1;
+    let lastMilestoneScore = -1;
     let loggedLoopError = false;
     let lastRenderedPhase: string | null = null;
     needsRedrawRef.current = true;
@@ -256,21 +381,26 @@ export function BattleView({
       const engine = engineRef.current;
       const canvas = canvasRef.current;
       if (!engine || !canvas) return;
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) return;
-      const dpr = canvas.width / Math.max(1, layoutRef.current.width);
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      const hover =
-        hoverCellRef.current && deployingRef.current
-          ? {
-              row: hoverCellRef.current.row,
-              col: hoverCellRef.current.col,
-              deployingDefId: deployingRef.current,
-            }
-          : null;
-      renderBattlefield(ctx, engine, layoutRef.current, hover, now / 1000);
-      ctx.restore();
+      let ctx = ctxRef.current;
+      if (!ctx) {
+        ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctxRef.current = ctx;
+      }
+      const layout = layoutRef.current;
+      const dpr = canvas.width / Math.max(1, layout.width);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const hc = hoverCellRef.current;
+      const depId = deployingRef.current;
+      let hover: { row: number; col: number; deployingDefId: string } | null = null;
+      if (hc && depId) {
+        const buf = hoverBufRef.current;
+        buf.row = hc.row;
+        buf.col = hc.col;
+        buf.deployingDefId = depId;
+        hover = buf;
+      }
+      renderBattlefield(ctx, engine, layout, hover, now * 0.001, dpr);
       needsRedrawRef.current = false;
       lastRenderedPhase = engine.phase;
     };
@@ -281,21 +411,31 @@ export function BattleView({
       if (!canvas || !container) return;
       const w = Math.max(320, container.clientWidth);
       const h = Math.max(200, container.clientHeight);
-      const maxDpr = h < 500 ? 1 : 1.25;
-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      // Only reallocate backing store when dimensions meaningfully change (avoids spurious clears/flashes)
+      if (Math.abs(canvas.width - targetW) >= 2 || Math.abs(canvas.height - targetH) >= 2) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        ctxRef.current = canvas.getContext('2d');
+      } else if (!ctxRef.current) {
+        ctxRef.current = canvas.getContext('2d');
       }
-      layoutRef.current = computeBoardLayout(w, h);
+      layoutRef.current = computeBoardLayout(
+        w,
+        h,
+        engineRef.current?.gridRows ?? detectPreferredGridRows(window.innerWidth, window.innerHeight)
+      );
       needsRedrawRef.current = true;
-      // Draw immediately on resize/mount so there is never a blank white paint frame
+      // Draw immediately on resize/mount so there is never a blank frame
       drawNow(performance.now());
     };
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         lastTime = performance.now();
+        accumulator = 0;
         needsRedrawRef.current = true;
       }
     };
@@ -306,15 +446,27 @@ export function BattleView({
 
     const frame = (now: number) => {
       const rawDt = (now - lastTime) / 1000;
-      const dt = Math.min(0.05, Math.max(0, rawDt));
+      const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
       lastTime = now;
 
       const engine = engineRef.current;
       const canvas = canvasRef.current;
       if (engine && canvas && !document.hidden) {
         try {
-          if (engine.phase === 'PLAYING') {
-            engine.update(dt);
+          if (engine.phase === 'PLAYING' && !engine.pendingBuffChoices) {
+            accumulator += frameDt;
+            let steps = 0;
+            while (accumulator >= FIXED_STEP && steps < MAX_STEPS_PER_FRAME) {
+              engine.update(FIXED_STEP);
+              accumulator -= FIXED_STEP;
+              steps++;
+            }
+            // Drop excess debt after a severe external stall to prevent spiral of death
+            if (steps >= MAX_STEPS_PER_FRAME && accumulator > FIXED_STEP) {
+              accumulator = 0;
+            }
+          } else {
+            accumulator = 0;
           }
 
           const shouldRender =
@@ -326,19 +478,80 @@ export function BattleView({
             drawNow(now);
           }
 
+          // Advance buffered time-sliced save by 1 tiny chunk (<0.25ms) alongside gameplay
+          const saveStep = saveStepRef.current;
+          if (saveStep && !skipAutosaveRef.current) {
+            const jsonResult = saveStep();
+            if (jsonResult !== null) {
+              saveStepRef.current = null;
+              void saveActiveBattleJsonAsync(jsonResult).then((res) => {
+                if (!res.ok && res.reason === 'offline') {
+                  offlineCbRef.current?.(true);
+                } else if (res.ok) {
+                  offlineCbRef.current?.(false);
+                }
+              });
+            }
+          }
+
           if (engine.phase === 'PLAYING') {
-            hudTimer += dt;
-            if (hudTimer >= 0.24) {
+            hudTimer += Math.min(frameDt, 0.05);
+            if (hudTimer >= 0.28) {
               hudTimer = 0;
               setHud(engine.getHudSnapshot());
+
+              const rxDelta = Math.max(0, engine.reactionsCount - engine.committedReactions);
+              const shDelta = Math.max(0, engine.shieldsBroken - engine.committedShields);
+              const curWave = engine.isEndless ? Math.max(1, engine.endlessWaveIndex) : engine.waveCurrent;
+              if (
+                liveMilestoneCbRef.current &&
+                (rxDelta > 0 ||
+                  shDelta > 0 ||
+                  (engine.isEndless && (curWave > lastMilestoneWave || engine.score > lastMilestoneScore)))
+              ) {
+                lastMilestoneWave = curWave;
+                lastMilestoneScore = engine.score;
+                const unlockedAny = liveMilestoneCbRef.current({
+                  isEndless: engine.isEndless,
+                  waveReached: curWave,
+                  score: engine.score,
+                  reactionsDelta: rxDelta,
+                  shieldsDelta: shDelta,
+                });
+                if (unlockedAny) {
+                  engine.committedReactions = engine.reactionsCount;
+                  engine.committedShields = engine.shieldsBroken;
+                }
+              }
+
+              if (liveReactionKillsCbRef.current && engine.reactionKillsDirty) {
+                engine.reactionKillsDirty = false;
+                const rkDeltas: Partial<Record<ReactionId, number>> = {};
+                let hasRkDelta = false;
+                for (const key of Object.keys(engine.reactionKills) as ReactionId[]) {
+                  const cur = engine.reactionKills[key] ?? 0;
+                  const prev = engine.committedReactionKills[key] ?? 0;
+                  if (cur > prev) {
+                    rkDeltas[key] = cur - prev;
+                    hasRkDelta = true;
+                  }
+                }
+                if (hasRkDelta) {
+                  liveReactionKillsCbRef.current(rkDeltas);
+                  engine.committedReactionKills = { ...engine.reactionKills };
+                }
+              }
             }
 
             if (lastSavedWave < 0) {
               lastSavedWave = engine.waveCurrent;
             }
-            saveTimer += dt;
-            if (engine.waveCurrent > lastSavedWave || saveTimer >= 20) {
+            saveTimer += Math.min(frameDt, 0.05);
+            if (engine.waveCurrent > lastSavedWave) {
               lastSavedWave = engine.waveCurrent;
+              saveTimer = 0;
+              scheduleDeferredBattleSave();
+            } else if (saveTimer >= 35 && battleDirtyRef.current) {
               saveTimer = 0;
               scheduleDeferredBattleSave();
             }
@@ -357,6 +570,7 @@ export function BattleView({
     rafId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(rafId);
+      ctxRef.current = null;
       window.removeEventListener('resize', resizeCanvas);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -370,6 +584,7 @@ export function BattleView({
   const handleExit = useCallback(() => {
     skipAutosaveRef.current = true;
     clearActiveBattle();
+    void clearActiveBattleAsync();
     onExitToSelect();
   }, [onExitToSelect]);
 
@@ -382,8 +597,10 @@ export function BattleView({
       setRecoveredRun(false);
     }
     syncHud();
-    persistCurrentBattle();
-  }, [persistCurrentBattle]);
+    if (eng.phase === 'PAUSED') {
+      scheduleDeferredBattleSave();
+    }
+  }, [scheduleDeferredBattleSave]);
 
   const handleToggleSpeed = useCallback(() => {
     const eng = engineRef.current;
@@ -391,11 +608,21 @@ export function BattleView({
     eng.speed = eng.speed === 1 ? 2 : 1;
     sound.playSelect();
     syncHud();
-    persistCurrentBattle();
-  }, [persistCurrentBattle]);
+    scheduleDeferredBattleSave();
+  }, [scheduleDeferredBattleSave]);
+
+  const handleCastAllSkills = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng || eng.phase !== 'PLAYING') return;
+    const cast = eng.triggerAllReadySkills();
+    if (cast > 0) {
+      syncHud();
+    }
+  }, []);
 
   const handleRestart = useCallback(() => {
     clearActiveBattle();
+    void clearActiveBattleAsync();
     initEngine(null);
     sound.playSelect();
   }, [initEngine]);
@@ -475,6 +702,12 @@ export function BattleView({
         return;
       }
 
+      // Unified one-tap skill release for ALL ready operators (G)
+      if (lower === 'g' && !e.shiftKey) {
+        handleCastAllSkills();
+        return;
+      }
+
       // Trigger skill / retreat currently selected operator
       if (lower === 'v' && eng.selectedOpUid !== null) {
         if (eng.triggerSkill(eng.selectedOpUid)) syncHud();
@@ -484,7 +717,7 @@ export function BattleView({
         e.preventDefault();
         if (eng.selectedOpUid !== null && eng.retreatOperator(eng.selectedOpUid)) {
           syncHud();
-          persistCurrentBattle();
+          scheduleDeferredBattleSave();
         }
         return;
       }
@@ -492,7 +725,7 @@ export function BattleView({
         e.preventDefault();
         if (eng.retreatOperator(eng.selectedOpUid)) {
           syncHud();
-          persistCurrentBattle();
+          scheduleDeferredBattleSave();
         }
         return;
       }
@@ -504,7 +737,7 @@ export function BattleView({
           e.preventDefault();
           if (eng.retreatOperatorBySlot(sIdx)) {
             syncHud();
-            persistCurrentBattle();
+            scheduleDeferredBattleSave();
           }
         } else {
           if (eng.triggerSkillBySlot(sIdx)) syncHud();
@@ -513,7 +746,7 @@ export function BattleView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePause, handleToggleSpeed, isAudioSettingsOpen, persistCurrentBattle]);
+  }, [handleCastAllSkills, handleTogglePause, handleToggleSpeed, isAudioSettingsOpen, scheduleDeferredBattleSave]);
 
   // Canvas pointer mapping
   const getCellFromClient = (clientX: number, clientY: number) => {
@@ -673,76 +906,94 @@ export function BattleView({
       }}
     >
       {/* Top HUD Bar */}
-      <header className="relative z-20 flex items-center justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-1.5 sm:py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2.5 border-b border-slate-800/90 bg-[#0d131c]/95 min-h-[42px] [@media(max-height:500px)]:min-h-[38px] overflow-x-auto tactical-scroll">
+      <header className="relative z-20 flex items-center justify-between gap-1.5 sm:gap-3 px-2 sm:px-4 py-1 sm:py-2 [@media(max-height:500px)]:py-0.5 [@media(max-height:500px)]:px-2 border-b border-slate-800/90 bg-[#0d131c]/95 min-h-[36px] sm:min-h-[42px] [@media(max-height:500px)]:min-h-[34px] shrink-0">
         {/* Left: Back + Stage Title */}
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 min-w-0 shrink">
           <button
             onClick={handleExit}
-            className="p-1.5 [@media(max-height:500px)]:p-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+            className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors shrink-0"
             aria-label="返回关卡选择"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          <div className="flex items-baseline gap-1.5 sm:gap-2 min-w-0">
-            <span className="font-mono text-xs sm:text-sm font-bold text-amber-400 tabular-nums whitespace-nowrap">
+          <div className="flex items-baseline gap-1 sm:gap-2 min-w-0">
+            <span className="font-mono text-[11px] sm:text-sm font-bold text-amber-400 tabular-nums whitespace-nowrap shrink-0">
               {stage.code}
             </span>
-            <span className="text-xs sm:text-sm font-bold text-slate-100 truncate whitespace-nowrap max-w-[100px] sm:max-w-[160px] lg:max-w-none">
+            <span className="hidden min-[520px]:inline text-[11px] sm:text-sm font-bold text-slate-100 truncate whitespace-nowrap max-w-[78px] sm:max-w-[150px] lg:max-w-none">
               {stage.name}
             </span>
           </div>
         </div>
 
-        {/* Center: Core Meters (unboxed crisp tabular numerals) */}
+        {/* Center: Core Meters (compact & crisp on mobile, full on desktop) */}
         {hud && (
-          <div className="flex items-center gap-2 sm:gap-4 text-[11px] sm:text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
-            <div className="flex items-center gap-1">
-              <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <div className="flex items-center gap-1.5 sm:gap-3.5 text-[10.5px] sm:text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-1">
+              <Shield className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-400 shrink-0" />
               <span className={hud.durability <= 3 ? 'text-red-400 font-bold' : 'text-slate-100 font-semibold'}>
                 {hud.durability}/{hud.durabilityMax}
               </span>
             </div>
-            <span className="text-slate-700">|</span>
-            <div className="flex items-center gap-1">
-              <span className="hidden sm:inline [@media(max-height:500px)]:hidden text-slate-400 font-sans">波次</span>
+            <span className="text-slate-700/80">|</span>
+            <div className="flex items-center gap-0.5 sm:gap-1">
+              <span className="hidden md:inline [@media(max-height:500px)]:hidden text-slate-400 font-sans">波次</span>
               <span className="text-slate-100 font-semibold">
                 {hud.isEndless
                   ? `W${Math.max(1, hud.waveCurrent)}`
                   : `${Math.max(1, hud.waveCurrent)}/${hud.waveTotal}`}
               </span>
+              {hud.isEndless && hud.endlessThreatMult !== undefined && (
+                <span
+                  className="text-rose-300/95 text-[10px] sm:text-[10.5px] font-semibold"
+                  title="无尽裂隙怪物生命/攻防综合威胁倍率"
+                >
+                  ×{hud.endlessThreatMult.toFixed(1)}
+                </span>
+              )}
               {hud.waveCountdown > 0.3 && (
-                <span className="text-amber-300/90 text-[10.5px]">
+                <span className="text-amber-300/90 text-[10px]">
                   ({Math.ceil(hud.waveCountdown)}s)
                 </span>
               )}
             </div>
             {hud.isEndless && (
               <>
-                <span className="text-slate-700">|</span>
-                <div className="flex items-center gap-1">
-                  <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-slate-700/80">|</span>
+                <div className="flex items-center gap-0.5 sm:gap-1">
+                  <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
                   <span className="text-amber-300 font-bold">
                     {hud.score.toLocaleString()}
                   </span>
+                </div>
+                <span className="hidden md:inline text-slate-700/80">|</span>
+                <div className="hidden md:flex items-center gap-1" title="本局击杀词缀精英数">
+                  <span className="text-slate-400 font-sans">精英</span>
+                  <span className="text-rose-300 font-semibold">{hud.eliteKills}</span>
+                </div>
+                <span className="hidden sm:inline text-slate-700/80">|</span>
+                <div className="hidden sm:flex items-center gap-1" title="本局掉落稀有魔导结晶">
+                  <Gem className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <span className="text-cyan-300 font-semibold">{hud.arcaneCrystals}</span>
                 </div>
               </>
             )}
             {hud.hazardLabel && hud.hazardCountdown > 0 && (
               <>
-                <span className="hidden lg:inline text-slate-700">|</span>
+                <span className="hidden lg:inline text-slate-700/80">|</span>
                 <div className="hidden lg:flex items-center gap-1 text-amber-300">
                   <span className="font-sans">{hud.hazardLabel}</span>
                   <span className="font-semibold">{hud.hazardCountdown}s</span>
                 </div>
               </>
             )}
-            <span className="text-slate-700">|</span>
-            <div className="flex items-center gap-1">
-              <span className="text-slate-400 font-sans">敌</span>
+            <span className="text-slate-700/80">|</span>
+            <div className="flex items-center gap-0.5 sm:gap-1" title="剩余敌人">
+              <span className="hidden min-[440px]:inline text-slate-400 font-sans">敌</span>
               <span className="text-slate-100 font-semibold">{hud.enemiesRemaining}</span>
             </div>
-            <span className="hidden sm:inline text-slate-700">|</span>
-            <div className="hidden sm:flex items-center gap-1">
+            <span className="hidden sm:inline text-slate-700/80">|</span>
+            <div className="hidden sm:flex items-center gap-1" title="元素反应">
               <span className="text-slate-400 font-sans">反</span>
               <span className="text-purple-300 font-semibold">{hud.reactionsCount}</span>
             </div>
@@ -753,7 +1004,7 @@ export function BattleView({
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             onClick={() => setShowHotkeys((prev) => !prev)}
-            className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 sm:py-1.5 text-[11px] sm:text-xs rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               showHotkeys
                 ? 'bg-sky-500 text-slate-950 font-semibold'
                 : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -766,57 +1017,57 @@ export function BattleView({
           </button>
           <button
             onClick={handleToggleSpeed}
-            className={`inline-flex items-center gap-1 px-2 py-1 sm:py-1.5 text-[11px] sm:text-xs font-mono font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-1 sm:py-1.5 text-[10.5px] sm:text-xs font-mono font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               hud?.speed === 2
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
             }`}
             title="切换倍速 (F)"
           >
-            <FastForward className="w-3.5 h-3.5" />
+            <FastForward className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             {hud?.speed ?? 1}×
           </button>
           <button
             onClick={handleTogglePause}
-            className="p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
+            className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
             title="暂停/继续 (Space)"
             aria-label={hud?.phase === 'PAUSED' ? '继续' : '暂停'}
           >
-            {hud?.phase === 'PAUSED' ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            {hud?.phase === 'PAUSED' ? <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
           <button
             onClick={() => onOpenEncyclopedia('reactions')}
-            className="p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
+            className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
             title="查看元素反应与图鉴"
             aria-label="图鉴"
           >
-            <BookOpen className="w-4 h-4" />
+            <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
           {onOpenAudioSettings && (
             <button
               onClick={onOpenAudioSettings}
-              className="p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-amber-300 hover:bg-slate-700 rounded-lg transition-colors"
+              className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-amber-300 hover:bg-slate-700 rounded-lg transition-colors"
               title="音频设置"
               aria-label="音频设置"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           )}
           <button
             onClick={onToggleMute}
-            className="p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
+            className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
             title={save.audio.masterMuted ? '取消总静音' : '一键总静音'}
             aria-label={save.audio.masterMuted ? '取消总静音' : '总静音'}
           >
-            {save.audio.masterMuted ? <VolumeX className="w-4 h-4 text-red-300" /> : <Volume2 className="w-4 h-4" />}
+            {save.audio.masterMuted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-300" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
           <button
             onClick={handleRestart}
-            className="p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
+            className="p-1 sm:p-1.5 [@media(max-height:500px)]:p-1 bg-slate-800 text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
             title="重新开始"
             aria-label="重新开始"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         </div>
       </header>
@@ -825,7 +1076,7 @@ export function BattleView({
       <div ref={containerRef} className="relative flex-1 w-full min-h-0 overflow-hidden bg-[#0e141c]">
         <canvas
           ref={canvasRef}
-          className="relative z-10 block w-full h-full touch-none bg-[#0e141c]"
+          className="relative z-10 block w-full h-full touch-none bg-[#0e141c] transform-gpu"
           onPointerMove={handleCanvasPointerMove}
           onPointerLeave={handleCanvasPointerLeave}
           onPointerDown={handleCanvasPointerDown}
@@ -891,7 +1142,7 @@ export function BattleView({
 
         {/* Selected Operator Inspector */}
         {hud?.selectedOp && selectedOpDef && (
-          <div className="z-20 absolute top-2 sm:top-3 right-2 sm:right-3 w-[224px] sm:w-[244px] max-h-[calc(100%-46px)] overflow-y-auto tactical-scroll p-2.5 sm:p-3.5 bg-[#111827]/95 border border-slate-600/80 rounded-xl shadow-xl text-xs space-y-2 [@media(max-height:500px)]:space-y-1.5">
+          <div className="z-20 absolute top-2 sm:top-3 right-2 sm:right-3 w-[min(220px,56vw)] sm:w-[244px] max-h-[calc(100%-16px)] overflow-y-auto tactical-scroll p-2.5 sm:p-3.5 bg-[#111827]/95 border border-slate-600/80 rounded-xl shadow-xl text-xs space-y-2 [@media(max-height:500px)]:space-y-1.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <OperatorEmblem defId={selectedOpDef.id} accent={selectedOpDef.accent} className="w-9 h-9 shrink-0" />
@@ -1024,7 +1275,7 @@ export function BattleView({
 
         {/* Selected Enemy Inspector */}
         {hud?.selectedEnemy && !hud.selectedOp && (
-          <div className="z-20 absolute top-2 sm:top-3 right-2 sm:right-3 w-[228px] sm:w-[248px] max-h-[calc(100%-46px)] overflow-y-auto tactical-scroll p-2.5 sm:p-3.5 bg-[#111827]/95 border border-slate-600/80 rounded-xl shadow-xl text-xs space-y-2 [@media(max-height:500px)]:space-y-1.5">
+          <div className="z-20 absolute top-2 sm:top-3 right-2 sm:right-3 w-[min(224px,58vw)] sm:w-[248px] max-h-[calc(100%-16px)] overflow-y-auto tactical-scroll p-2.5 sm:p-3.5 bg-[#111827]/95 border border-slate-600/80 rounded-xl shadow-xl text-xs space-y-2 [@media(max-height:500px)]:space-y-1.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="pixel-pedestal flex items-center justify-center w-12 h-12 [@media(max-height:500px)]:w-10 [@media(max-height:500px)]:h-10 rounded-lg border border-slate-600/70 shrink-0">
@@ -1120,6 +1371,36 @@ export function BattleView({
             {hud.selectedEnemy.superconduct && (
               <div className="text-[11px] text-blue-300 font-semibold">状态：超导破防（物防 -30%）</div>
             )}
+            {hud.selectedEnemy.frenzyTriggered && (
+              <div className="text-[11px] text-rose-300 font-semibold">状态：分裂狂暴激活</div>
+            )}
+            {hud.selectedEnemy.affixes.length > 0 && (
+              <div className="pt-2 border-t border-amber-500/35 space-y-1.5">
+                <div className="text-[10.5px] font-semibold text-amber-300">
+                  裂隙精英词缀（击杀掉落魔导结晶与增益）
+                </div>
+                <div className="space-y-1">
+                  {hud.selectedEnemy.affixes.map((afId) => {
+                    const af = ELITE_AFFIX_BY_ID[afId];
+                    return (
+                      <div
+                        key={afId}
+                        className="px-2 py-1 rounded border text-[10.5px] leading-snug"
+                        style={{
+                          borderColor: `${af.color}55`,
+                          backgroundColor: af.bg,
+                        }}
+                      >
+                        <span className="font-bold mr-1" style={{ color: af.color }}>
+                          [{af.short}] {af.name}
+                        </span>
+                        <span className="text-slate-200">{af.desc}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1188,6 +1469,27 @@ export function BattleView({
                     战场强化 · {hud.activeBuffs.reduce((s, b) => s + b.count, 0)}
                   </span>
                 </button>
+              )}
+
+              {hud.activeTempBuffs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hud.activeTempBuffs.map((tb) => {
+                    const def = TEMP_DROP_BUFF_BY_ID[tb.id];
+                    return (
+                      <div
+                        key={tb.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d1624]/94 border text-[11px] font-mono tabular-nums whitespace-nowrap shadow"
+                        style={{ borderColor: `${def.color}88`, color: def.color }}
+                        title={def.desc}
+                      >
+                        <Zap className="w-3 h-3 shrink-0" />
+                        <span className="font-sans font-semibold">{def.name}</span>
+                        <span className="text-slate-200">{def.shortLabel}</span>
+                        <span className="font-bold">{tb.remaining.toFixed(1)}s</span>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
@@ -1350,90 +1652,13 @@ export function BattleView({
           </div>
         )}
 
-        {/* Full Keyboard Quick-Cast & Retreat Strip for ALL deployed operators */}
-        {hud && hud.deployedQuickList.length > 0 && hud.phase === 'PLAYING' && (
-          <div className="z-20 absolute bottom-2 left-3 right-3 flex items-center gap-1.5 overflow-x-auto tactical-scroll pb-0.5">
-            {hud.deployedQuickList.map((item) => {
-              const ready = item.skillCdLeft <= 0 && item.skillActiveLeft <= 0;
-              const active = item.skillActiveLeft > 0;
-              const selected = hud.selectedOp?.uid === item.uid;
-              return (
-                <div
-                  key={item.uid}
-                  className={`inline-flex items-center rounded-lg border shrink-0 transition-colors ${
-                    selected ? 'ring-1 ring-white/80' : ''
-                  } ${
-                    active
-                      ? 'bg-emerald-900/85 border-emerald-400 text-emerald-100'
-                      : ready
-                      ? 'bg-amber-500/92 border-amber-300 text-slate-950 font-bold'
-                      : 'bg-[#101722]/90 border-slate-700/85 text-slate-300'
-                  }`}
-                >
-                  <button
-                    onClick={() => {
-                      const eng = engineRef.current;
-                      if (!eng) return;
-                      if (ready) {
-                        eng.triggerSkill(item.uid);
-                      } else {
-                        eng.selectedOpUid = item.uid;
-                        eng.selectedEnemyUid = null;
-                      }
-                      syncHud();
-                    }}
-                    title={`${item.label} · ${item.skillName}${item.hotkey ? ` (${item.hotkey})` : ' (V)'}`}
-                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 text-[11px] whitespace-nowrap"
-                  >
-                    <kbd
-                      className={`px-1 py-0.5 rounded font-mono text-[9.5px] leading-none font-bold ${
-                        ready
-                          ? 'bg-slate-950/20 text-slate-950'
-                          : 'bg-slate-800 text-amber-300'
-                      }`}
-                    >
-                      {item.hotkey ?? '·'}
-                    </kbd>
-                    <span>{item.label}</span>
-                    <span className="font-mono tabular-nums text-[10px] opacity-85">
-                      {active
-                        ? `${Math.ceil(item.skillActiveLeft)}s`
-                        : ready
-                        ? '就绪'
-                        : `${Math.ceil(item.skillCdLeft)}s`}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (engineRef.current?.retreatOperator(item.uid)) syncHud();
-                    }}
-                    title={
-                      item.hotkey
-                        ? `撤退 ${item.label} +${item.refundDp}费 (Shift+${item.hotkey})`
-                        : `撤退 ${item.label} +${item.refundDp}费 (选中按 X)`
-                    }
-                    className={`px-1 py-1 rounded-r-lg border-l transition-colors ${
-                      ready
-                        ? 'border-slate-950/20 text-slate-900 hover:bg-black/15'
-                        : 'border-slate-700/70 text-slate-400 hover:text-red-300 hover:bg-red-950/50'
-                    }`}
-                    aria-label={`撤退 ${item.label}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
         {/* Keyboard Shortcut Legend Overlay (H) */}
         {showHotkeys && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 w-[min(92%,520px)] p-4 bg-[#111827]/96 border border-sky-400/50 rounded-xl shadow-2xl text-xs space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-bold text-slate-100 inline-flex items-center gap-1.5">
                 <Keyboard className="w-4 h-4 text-sky-400" />
-                全键盘操作快捷键
+                操作快捷键（移动端可直接点右下角统一技能键）
               </span>
               <button
                 onClick={() => setShowHotkeys(false)}
@@ -1444,6 +1669,10 @@ export function BattleView({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1.5 text-slate-300">
+              <div className="flex justify-between gap-2">
+                <span>一键释放全员就绪技能</span>
+                <kbd className="font-mono text-amber-300 font-bold">G</kbd>
+              </div>
               <div className="flex justify-between gap-2">
                 <span>选择干员部署（可重复）</span>
                 <kbd className="font-mono text-amber-300">1 – 8</kbd>
@@ -1461,22 +1690,18 @@ export function BattleView({
                 <kbd className="font-mono text-sky-300">V / X / Delete</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span>切换选中干员</span>
-                <kbd className="font-mono text-slate-200">Tab / [ / ]</kbd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span>倍速 / 暂停 / 取消</span>
-                <kbd className="font-mono text-slate-200">F / Space / Esc</kbd>
+                <span>切换选中干员 / 倍速 / 暂停</span>
+                <kbd className="font-mono text-slate-200">Tab / F / Space</kbd>
               </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Bottom Deployment Bar */}
-      <footer className="relative z-20 flex items-center gap-1.5 sm:gap-3 px-2 sm:px-4 py-1.5 sm:py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2 border-t border-slate-800 bg-[#0d131c]/96 overflow-x-auto tactical-scroll shrink-0">
+      {/* Bottom Deployment Bar + Pinned Unified Skill Release Button */}
+      <footer className="relative z-20 flex items-center gap-1.5 sm:gap-2.5 px-2 sm:px-4 py-1.5 sm:py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2 border-t border-slate-800 bg-[#0d131c] shrink-0">
         {/* DP Counter Block */}
-        <div className="flex flex-col items-center justify-center min-w-[58px] sm:min-w-[78px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#16202e] border border-slate-700/80 shrink-0">
+        <div className="flex flex-col items-center justify-center min-w-[54px] sm:min-w-[74px] px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#16202e] border border-slate-700/80 shrink-0">
           <span className="text-[9px] sm:text-[10px] text-slate-400 leading-none">部署费</span>
           <span className="text-lg sm:text-2xl [@media(max-height:500px)]:text-lg font-mono font-bold text-amber-400 tabular-nums leading-tight mt-0.5">
             {Math.floor(hud?.dp ?? stage.initialDp)}
@@ -1486,84 +1711,165 @@ export function BattleView({
           </span>
         </div>
 
-        {/* 8 Operator Cards (fit all 8 seamlessly across landscape phone width!) */}
-        <div className="grid grid-cols-8 gap-1 sm:gap-2 flex-1 min-w-[520px] sm:min-w-0">
-          {OPERATORS.map((op, idx) => {
-            const copyCount = hud?.deployedCounts[op.id] ?? 0;
-            const redeployLeft = hud?.redeployCds[op.id] ?? 0;
-            const dp = hud?.dp ?? 0;
-            const canAfford = dp >= op.cost;
-            const isSelected = deployingDefId === op.id;
-            const disabled = !canAfford || redeployLeft > 0;
-            const unlocks = getNewSynergiesIfDeployed(hud?.deployedCounts ?? {}, op.id);
-            const willTriggerBond = !disabled && unlocks.length > 0;
+        {/* 8 Operator Cards (scrollable only on very narrow viewports so right skill button stays pinned!) */}
+        <div className="flex-1 min-w-0 overflow-x-auto tactical-scroll">
+          <div className="grid grid-cols-8 gap-1 sm:gap-2 min-w-[360px] sm:min-w-0">
+            {OPERATORS.map((op, idx) => {
+              const copyCount = hud?.deployedCounts[op.id] ?? 0;
+              const redeployLeft = hud?.redeployCds[op.id] ?? 0;
+              const dp = hud?.dp ?? 0;
+              const canAfford = dp >= op.cost;
+              const isSelected = deployingDefId === op.id;
+              const disabled = !canAfford || redeployLeft > 0;
+              const unlocks = newSynergiesByOp[op.id] ?? [];
+              const willTriggerBond = !disabled && unlocks.length > 0;
 
-            return (
-              <button
-                key={op.id}
-                onPointerDown={() => handleCardPointerDown(op.id)}
-                className={`relative flex flex-col items-center justify-between w-full max-w-[104px] mx-auto h-[58px] sm:h-[72px] [@media(max-height:500px)]:h-[54px] p-1 sm:p-1.5 rounded-lg border transition-all duration-150 ${
-                  isSelected
-                    ? 'bg-[#203044] border-emerald-400 -translate-y-0.5 shadow-lg'
-                    : disabled
-                    ? 'bg-[#121923] border-slate-800 opacity-55'
-                    : willTriggerBond
-                    ? 'bg-[#1f2230] border-amber-400/80 hover:border-amber-300'
-                    : copyCount > 0
-                    ? 'bg-[#182536] border-sky-500/60 hover:border-sky-300'
-                    : 'bg-[#182230] border-slate-700/80 hover:border-slate-400'
+              return (
+                <button
+                  key={op.id}
+                  onPointerDown={() => handleCardPointerDown(op.id)}
+                  className={`relative flex flex-col items-center justify-between w-full max-w-[104px] mx-auto h-[58px] sm:h-[72px] [@media(max-height:500px)]:h-[54px] p-1 sm:p-1.5 rounded-lg border transition-colors ${
+                    isSelected
+                      ? 'bg-[#203044] border-emerald-400 -translate-y-0.5 shadow-lg'
+                      : disabled
+                      ? 'bg-[#121923] border-slate-800 opacity-55'
+                      : willTriggerBond
+                      ? 'bg-[#1f2230] border-amber-400/80 hover:border-amber-300'
+                      : copyCount > 0
+                      ? 'bg-[#182536] border-sky-500/60 hover:border-sky-300'
+                      : 'bg-[#182230] border-slate-700/80 hover:border-slate-400'
+                  }`}
+                  title={`${op.name}（${op.role}）· ${op.cost}费 · 可重复上场 · 键位 ${idx + 1}${
+                    unlocks.length > 0 ? ` · 上场激活：${unlocks.join('、')}` : ''
+                  }`}
+                >
+                  {willTriggerBond && (
+                    <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1 py-px rounded bg-amber-400 text-[8px] font-bold text-slate-950 leading-none whitespace-nowrap shadow">
+                      羁绊+
+                    </span>
+                  )}
+                  <div className="flex items-center justify-between w-full leading-none">
+                    <kbd className="hidden sm:inline-block [@media(max-height:500px)]:hidden font-mono text-[9px] sm:text-[10px] text-slate-300 bg-slate-900/70 px-1 rounded">
+                      {idx + 1}
+                    </kbd>
+                    <span
+                      className={`font-mono text-[10px] sm:text-[11px] font-bold tabular-nums ml-auto ${
+                        canAfford ? 'text-amber-300' : 'text-red-400'
+                      }`}
+                    >
+                      {op.cost}
+                    </span>
+                  </div>
+
+                  <div className="relative flex items-center justify-center">
+                    <OperatorEmblem
+                      defId={op.id}
+                      accent={op.accent}
+                      className="w-6 h-6 sm:w-8 sm:h-8 [@media(max-height:500px)]:w-6 [@media(max-height:500px)]:h-6"
+                    />
+                    <div className="absolute -bottom-0.5 -right-2 scale-75 sm:scale-100 [@media(max-height:500px)]:scale-75">
+                      <ElementGlyph element={op.element} size="sm" />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-0.5 sm:gap-1 w-full text-[10px] sm:text-[11px] font-semibold text-slate-100 leading-none truncate">
+                    <span className="truncate">{op.name}</span>
+                    {copyCount > 0 && (
+                      <span className="font-mono text-[9px] sm:text-[10px] text-sky-300 shrink-0">×{copyCount}</span>
+                    )}
+                  </div>
+
+                  {/* Deploy / redeploy cooldown overlay */}
+                  {redeployLeft > 0 && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/72 rounded-lg font-mono tabular-nums">
+                      <span className="text-xs sm:text-sm font-bold text-slate-100">{Math.ceil(redeployLeft)}s</span>
+                      <span className="text-[8.5px] sm:text-[9px] text-slate-300">冷却中</span>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Unified One-Tap Skill Release Button (pinned for mobile thumb access & desktop G key) */}
+        {(() => {
+          const { deployedCount, readyCount, activeCount, maxActiveLeft, minCdLeft } = unifiedSkillStats;
+          const canCast = hud?.phase === 'PLAYING' && readyCount > 0;
+          const isCastingOnly = !canCast && activeCount > 0;
+
+          return (
+            <button
+              type="button"
+              onClick={handleCastAllSkills}
+              disabled={!canCast}
+              title={
+                deployedCount === 0
+                  ? '部署干员后可一键释放全员就绪技能 (G)'
+                  : readyCount > 0
+                  ? `一键释放全部 ${readyCount} 名就绪干员技能 (G)`
+                  : isCastingOnly
+                  ? '技能生效中'
+                  : '等待技能冷却就绪'
+              }
+              aria-label={
+                readyCount > 0
+                  ? `释放全部 ${readyCount} 名就绪干员技能`
+                  : deployedCount === 0
+                  ? '待部署干员'
+                  : isCastingOnly
+                  ? `技能生效中 ${Math.ceil(maxActiveLeft)} 秒`
+                  : `技能冷却中 ${Math.ceil(minCdLeft)} 秒`
+              }
+              className={`relative flex flex-col items-center justify-center shrink-0 min-w-[70px] sm:min-w-[92px] h-[58px] sm:h-[72px] [@media(max-height:500px)]:h-[54px] px-2 sm:px-3 rounded-xl border font-bold transition-colors select-none ${
+                canCast
+                  ? 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 border-amber-200 text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.45)] active:scale-[0.97]'
+                  : isCastingOnly
+                  ? 'bg-emerald-950/90 border-emerald-400/75 text-emerald-200'
+                  : 'bg-[#151e2b] border-slate-700/80 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              <Zap
+                className={`w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:500px)]:w-4 [@media(max-height:500px)]:h-4 shrink-0 ${
+                  canCast
+                    ? 'fill-slate-950 text-slate-950'
+                    : isCastingOnly
+                    ? 'text-emerald-300'
+                    : 'text-slate-500'
                 }`}
-                title={`${op.name}（${op.role}）· ${op.cost}费 · 可重复上场 · 键位 ${idx + 1}${
-                  unlocks.length > 0 ? ` · 上场激活：${unlocks.join('、')}` : ''
+              />
+              <span className="text-[11px] sm:text-xs font-black leading-tight mt-0.5 whitespace-nowrap">
+                {canCast ? '释放技能' : isCastingOnly ? '生效中' : '释放技能'}
+              </span>
+              <span
+                className={`text-[9.5px] sm:text-[10.5px] font-mono tabular-nums leading-none mt-0.5 whitespace-nowrap ${
+                  canCast
+                    ? 'text-slate-900 font-black'
+                    : isCastingOnly
+                    ? 'text-emerald-300'
+                    : 'text-slate-400'
                 }`}
               >
-                {willTriggerBond && (
-                  <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1 py-px rounded bg-amber-400 text-[8px] font-bold text-slate-950 leading-none whitespace-nowrap shadow">
-                    羁绊+
-                  </span>
-                )}
-                <div className="flex items-center justify-between w-full leading-none">
-                  <kbd className="font-mono text-[9px] sm:text-[10px] text-slate-300 bg-slate-900/70 px-1 rounded">
-                    {idx + 1}
-                  </kbd>
-                  <span
-                    className={`font-mono text-[10px] sm:text-[11px] font-bold tabular-nums ${
-                      canAfford ? 'text-amber-300' : 'text-red-400'
-                    }`}
-                  >
-                    {op.cost}
-                  </span>
-                </div>
-
-                <div className="relative flex items-center justify-center">
-                  <OperatorEmblem
-                    defId={op.id}
-                    accent={op.accent}
-                    className="w-6 h-6 sm:w-8 sm:h-8 [@media(max-height:500px)]:w-6 [@media(max-height:500px)]:h-6"
-                  />
-                  <div className="absolute -bottom-0.5 -right-2 scale-75 sm:scale-100 [@media(max-height:500px)]:scale-75">
-                    <ElementGlyph element={op.element} size="sm" />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-0.5 sm:gap-1 w-full text-[10px] sm:text-[11px] font-semibold text-slate-100 leading-none truncate">
-                  <span className="truncate">{op.name}</span>
-                  {copyCount > 0 && (
-                    <span className="font-mono text-[9px] sm:text-[10px] text-sky-300 shrink-0">×{copyCount}</span>
-                  )}
-                </div>
-
-                {/* Deploy / redeploy cooldown overlay */}
-                {redeployLeft > 0 && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/72 rounded-lg font-mono tabular-nums">
-                    <span className="text-xs sm:text-sm font-bold text-slate-100">{Math.ceil(redeployLeft)}s</span>
-                    <span className="text-[8.5px] sm:text-[9px] text-slate-300">冷却中</span>
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                {deployedCount === 0
+                  ? '待部署'
+                  : canCast
+                  ? `就绪 ×${readyCount}`
+                  : isCastingOnly
+                  ? `${Math.ceil(maxActiveLeft)}s`
+                  : Number.isFinite(minCdLeft)
+                  ? `${Math.ceil(minCdLeft)}s`
+                  : '--'}
+              </span>
+              <kbd
+                className={`hidden sm:inline-block [@media(max-height:500px)]:hidden absolute top-1 right-1 px-1 py-px rounded font-mono text-[8.5px] leading-none font-bold ${
+                  canCast ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800/80 text-slate-500'
+                }`}
+              >
+                G
+              </kbd>
+            </button>
+          );
+        })()}
       </footer>
 
       {/* PAUSED Overlay */}
@@ -1655,7 +1961,7 @@ export function BattleView({
                     onClick={() => {
                       if (engineRef.current?.selectEndlessBuff(buff.id)) {
                         syncHud();
-                        persistCurrentBattle();
+                        scheduleDeferredBattleSave();
                       }
                     }}
                     className="group flex flex-col justify-between text-left p-3 sm:p-4 rounded-xl bg-[#182231] border hover:-translate-y-0.5 transition-all duration-150"
@@ -1757,6 +2063,14 @@ export function BattleView({
                     <span className="text-slate-400 font-sans">已选强化</span>
                     <span className="text-emerald-300 font-semibold">{hud.summary.buffCount ?? 0} 项</span>
                   </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">词缀精英</span>
+                    <span className="text-rose-300 font-semibold">{hud.summary.eliteKills ?? 0} 击杀</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">魔导结晶</span>
+                    <span className="text-cyan-300 font-semibold">+{hud.summary.arcaneCrystals ?? 0}</span>
+                  </div>
                 </>
               ) : (
                 <div className="flex justify-between">
@@ -1818,29 +2132,37 @@ export function BattleView({
                 <span className="text-amber-300 font-semibold text-right">
                   金币 +{hud.summary.rewards.gold} · 经验 +{hud.summary.rewards.xp}
                   {hud.summary.rewards.shards > 0 ? ` · 碎片 +${hud.summary.rewards.shards}` : ''}
-                  {hud.summary.isEndless && (lastEndlessMeta?.crystalsEarned ?? 0) > 0
-                    ? ` · 晶石 +${lastEndlessMeta!.crystalsEarned}`
+                  {hud.summary.isEndless &&
+                  ((lastEndlessMeta?.crystalsEarned ?? 0) + (hud.summary.arcaneCrystals ?? 0)) > 0
+                    ? ` · 晶石 +${(lastEndlessMeta?.crystalsEarned ?? 0) + (hud.summary.arcaneCrystals ?? 0)}`
+                    : ''}
+                  {hud.summary.isEndless && (hud.summary.rareMaterialsBonus ?? 0) > 0
+                    ? ` · 稀有物资 +${hud.summary.rareMaterialsBonus}`
                     : ''}
                 </span>
               </div>
             )}
 
-            {hud.summary.isEndless &&
-              lastEndlessMeta?.newlyUnlocked &&
-              lastEndlessMeta.newlyUnlocked.length > 0 && (
+            {(() => {
+              const badgesUnlocked = hud.summary.isEndless
+                ? lastEndlessMeta?.newlyUnlocked ?? []
+                : lastCampaignBadges;
+              const badgeCrystals = badgesUnlocked.reduce((s, b) => s + b.crystalReward, 0);
+              if (badgesUnlocked.length === 0) return null;
+              return (
                 <div className="p-3.5 bg-[#1b192d] border border-amber-400/45 rounded-lg space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
                       <Award className="w-4 h-4" />
-                      新解锁里程碑成就徽章（{lastEndlessMeta.newlyUnlocked.length}）
+                      新解锁档案成就徽章（{badgesUnlocked.length}）
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono tabular-nums text-sky-300 font-semibold">
                       <Gem className="w-3.5 h-3.5" />
-                      +{lastEndlessMeta.crystalsEarned ?? 0} 晶石
+                      +{badgeCrystals} 晶石
                     </span>
                   </div>
                   <div className="space-y-2">
-                    {lastEndlessMeta.newlyUnlocked.map((badge) => (
+                    {badgesUnlocked.map((badge) => (
                       <div
                         key={badge.id}
                         className="flex items-center gap-3 p-2 rounded-lg bg-[#121626] border border-slate-700/70"
@@ -1861,7 +2183,8 @@ export function BattleView({
                     ))}
                   </div>
                 </div>
-              )}
+              );
+            })()}
 
             {!hud.summary.victory && (
               <div className="p-3 bg-[#24161a] border border-red-900/60 rounded-lg text-xs text-red-200 leading-relaxed">
@@ -1870,7 +2193,7 @@ export function BattleView({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              {hud.summary.isEndless && (
+              {(hud.summary.isEndless || lastCampaignBadges.length > 0) && (
                 <button
                   onClick={() => onOpenEncyclopedia('profile')}
                   className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 bg-[#1e293b] border border-amber-400/40 text-amber-200 font-semibold text-xs rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap"

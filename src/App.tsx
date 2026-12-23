@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, BookOpen, Infinity as InfinityIcon, Play, RotateCw, SlidersHorizontal, Trophy, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
+import { AchievementToast } from './components/AchievementToast';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattleView } from './components/BattleView';
+import { DailyBountyPanel } from './components/DailyBountyPanel';
 import { EncyclopediaModal, EncyclopediaTab } from './components/EncyclopediaModal';
 import { EndlessLeaderboardModal } from './components/EndlessLeaderboardModal';
 import { StageSelectView } from './components/StageSelectView';
@@ -13,18 +15,29 @@ import {
   ENDLESS_STAGE,
   MAX_OPERATOR_LEVEL,
   OPERATORS,
+  createDailyBountyState,
   evaluateNewMilestones,
+  getDailyBountyById,
+  getLocalDateKey,
   getShardTrainCost,
   getUpgradeCost,
 } from './game/data';
 import { sound } from './game/sound';
+import {
+  clearActiveBattleAsync,
+  loadActiveBattleAsync,
+  requestPersistentStorage,
+  saveProgressAsync,
+} from './game/asyncStorage';
 import { clearActiveBattle, insertEndlessScore, isOnline, loadActiveBattle, loadSave, persistSave } from './game/storage';
 import {
   AudioSettings,
   BattleSummary,
   BgmScene,
+  DailyBountyState,
   EndlessScoreEntry,
   MilestoneBadgeDef,
+  ReactionId,
   SaveProgress,
   ScreenMode,
   SerializedBattleState,
@@ -90,9 +103,14 @@ function TitleAmbientCanvas({ paused = false }: { paused?: boolean }) {
     let bgCanvas: HTMLCanvasElement | null = null;
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.round(window.innerWidth * dpr);
-      canvas.height = Math.round(window.innerHeight * dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(window.innerWidth * dpr);
+      const targetH = Math.round(window.innerHeight * dpr);
+      if (Math.abs(canvas.width - targetW) < 2 && Math.abs(canvas.height - targetH) < 2) {
+        return;
+      }
+      canvas.width = targetW;
+      canvas.height = targetH;
 
       const w = canvas.width;
       const h = canvas.height;
@@ -220,6 +238,27 @@ export default function App() {
     newlyUnlocked: MilestoneBadgeDef[];
     crystalsEarned: number;
   } | null>(null);
+  const [lastCampaignBadges, setLastCampaignBadges] = useState<MilestoneBadgeDef[]>([]);
+  const [badgeToastQueue, setBadgeToastQueue] = useState<MilestoneBadgeDef[]>([]);
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
+
+  const activeToastBadge = badgeToastQueue[0] ?? null;
+  const lastPlayedToastIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeToastBadge) {
+      lastPlayedToastIdRef.current = null;
+      return;
+    }
+    if (lastPlayedToastIdRef.current !== activeToastBadge.id) {
+      lastPlayedToastIdRef.current = activeToastBadge.id;
+      sound.unlock();
+      sound.playAchievement(activeToastBadge.tier);
+    }
+  }, [activeToastBadge]);
+
+  const handleDismissBadgeToast = useCallback(() => {
+    setBadgeToastQueue((prev) => prev.slice(1));
+  }, []);
 
   const saveRef = useRef(save);
   useEffect(() => {
@@ -234,19 +273,101 @@ export default function App() {
 
   const bgmScene: BgmScene = screen === 'PLAYING' ? (battleHasBoss ? 'boss' : 'battle') : 'menu';
 
+  const screenRef = useRef<ScreenMode>(screen);
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+  const saveDebounceRef = useRef<number | null>(null);
+
+  // Ask browser for persistent storage & check if IndexedDB has a newer battle snapshot
+  useEffect(() => {
+    requestPersistentStorage();
+    let cancelled = false;
+    void loadActiveBattleAsync().then((idbSnap) => {
+      if (cancelled || !idbSnap) return;
+      const validStage =
+        idbSnap.stageId === ENDLESS_STAGE.id ||
+        ALL_CAMPAIGN_STAGES.some((s) => s.id === idbSnap.stageId);
+      if (!validStage) {
+        void clearActiveBattleAsync();
+        return;
+      }
+      if (screenRef.current === 'PLAYING') return;
+      if (resumeSnapshot && idbSnap.savedAt <= resumeSnapshot.savedAt) return;
+      const targetStage =
+        idbSnap.stageId === ENDLESS_STAGE.id
+          ? ENDLESS_STAGE
+          : ALL_CAMPAIGN_STAGES.find((s) => s.id === idbSnap.stageId) ?? null;
+      if (!targetStage) return;
+      setResumeSnapshot(idbSnap);
+      setActiveStage(targetStage);
+      setEncyclopediaTab(null);
+      setScreen('PLAYING');
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     sound.applyAudioSettings(save.audio);
+    if (saveDebounceRef.current !== null) {
+      window.clearTimeout(saveDebounceRef.current);
+      saveDebounceRef.current = null;
+    }
+    if (screen === 'PLAYING') {
+      // Buffer progress writes generously mid-battle and run only on idle slices (zero frame stalls!)
+      saveDebounceRef.current = window.setTimeout(() => {
+        saveDebounceRef.current = null;
+        const dispatch = () => {
+          void saveProgressAsync(saveRef.current).then((res) => {
+            if (!res.ok && res.reason === 'offline') {
+              setOfflineSaveBlocked(true);
+            } else if (res.ok) {
+              setOfflineSaveBlocked((prev) => (prev ? false : prev));
+            }
+          });
+        };
+        const ric = (
+          window as unknown as {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          }
+        ).requestIdleCallback;
+        if (typeof ric === 'function') {
+          ric(dispatch, { timeout: 2000 });
+        } else {
+          dispatch();
+        }
+      }, 4000);
+      return;
+    }
+    void saveProgressAsync(save);
     const res = persistSave(save);
     if (!res.ok && res.reason === 'offline') {
       setOfflineSaveBlocked(true);
     } else if (res.ok) {
       setOfflineSaveBlocked(false);
     }
-  }, [save]);
+  }, [save, screen]);
 
   useEffect(() => {
+    const flushExitSave = () => {
+      if (saveDebounceRef.current !== null) {
+        window.clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
+      }
+      persistSave(saveRef.current);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushExitSave();
+      }
+    };
     const handleOnline = () => {
       setOnline(true);
+      void saveProgressAsync(saveRef.current);
       const res = persistSave(saveRef.current);
       if (res.ok) setOfflineSaveBlocked(false);
     };
@@ -254,9 +375,19 @@ export default function App() {
       setOnline(false);
       setOfflineSaveBlocked(true);
     };
+    window.addEventListener('pagehide', flushExitSave);
+    window.addEventListener('beforeunload', flushExitSave);
+    document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      if (saveDebounceRef.current !== null) {
+        window.clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
+      }
+      window.removeEventListener('pagehide', flushExitSave);
+      window.removeEventListener('beforeunload', flushExitSave);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -356,76 +487,308 @@ export default function App() {
     });
   }, []);
 
-  const handleBattleFinish = useCallback((summary: BattleSummary) => {
-    if (summary.isEndless) {
-      const current = saveRef.current;
-      const entryId = `endless_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-      const entry: EndlessScoreEntry = {
-        id: entryId,
-        playerName: current.commanderName,
-        playerTitle: current.equippedTitle ?? undefined,
-        score: summary.score ?? 0,
-        wave: summary.waveReached ?? 1,
-        kills: summary.kills,
-        reactions: summary.reactionsTriggered,
-        buffCount: summary.buffCount ?? 0,
-        elapsedSeconds: summary.elapsedSeconds,
-        dateIso: new Date().toISOString().slice(0, 10),
-      };
-      const result = insertEndlessScore(current.endlessLeaderboard, entry);
-      const nextStats = {
-        bestWave: Math.max(current.endlessStats.bestWave, summary.waveReached ?? 1),
-        bestScore: Math.max(current.endlessStats.bestScore, summary.score ?? 0),
-        totalRuns: current.endlessStats.totalRuns + 1,
-        totalKills: current.endlessStats.totalKills + summary.kills,
-        totalReactions: current.endlessStats.totalReactions + summary.reactionsTriggered,
-        totalShieldsBroken: current.endlessStats.totalShieldsBroken + summary.shieldsBroken,
-        totalBuffsPicked: current.endlessStats.totalBuffsPicked + (summary.buffCount ?? 0),
-      };
-      const newlyUnlocked = evaluateNewMilestones(nextStats, current.unlockedAchievements);
-      const crystalsEarned = newlyUnlocked.reduce((s, b) => s + b.crystalReward, 0);
-      setLastEndlessMeta({
-        rank: result.rank,
-        isNewRecord: result.isNewRecord,
-        entryId,
-        newlyUnlocked,
-        crystalsEarned,
-      });
-      setSave((prev) => ({
-        ...prev,
-        gold: prev.gold + (summary.rewards?.gold ?? 0),
-        xp: prev.xp + (summary.rewards?.xp ?? 0),
-        shards: prev.shards + (summary.rewards?.shards ?? 0),
-        crystals: prev.crystals + crystalsEarned,
-        unlockedAchievements: Array.from(
-          new Set([...prev.unlockedAchievements, ...newlyUnlocked.map((b) => b.id)])
-        ),
-        endlessStats: nextStats,
-        endlessLeaderboard: result.board,
-      }));
-      return;
-    }
-
-    if (!summary.victory || !summary.rewards) return;
-    setSave((prev) => {
-      const oldStars = prev.stageStars[summary.stageId] ?? 0;
-      const newStars = Math.max(oldStars, summary.stars);
-      return {
-        ...prev,
-        gold: prev.gold + summary.rewards!.gold,
-        xp: prev.xp + summary.rewards!.xp,
-        shards: prev.shards + summary.rewards!.shards,
-        rareMaterials: prev.rareMaterials + (summary.rewards!.rareMaterials ?? 0),
-        stageStars: { ...prev.stageStars, [summary.stageId]: newStars },
-      };
+  const enqueueBadgeToasts = useCallback((badges: MilestoneBadgeDef[]) => {
+    if (badges.length === 0) return;
+    setBadgeToastQueue((prev) => {
+      const seen = new Set(prev.map((b) => b.id));
+      const fresh = badges.filter((b) => !seen.has(b.id));
+      return fresh.length > 0 ? [...prev, ...fresh] : prev;
     });
   }, []);
+
+  const handleLiveBattleMilestoneCheck = useCallback(
+    (progress: {
+      isEndless: boolean;
+      waveReached: number;
+      score: number;
+      reactionsDelta: number;
+      shieldsDelta: number;
+    }): boolean => {
+      const current = saveRef.current;
+      const nextStats = {
+        ...current.endlessStats,
+        bestWave: progress.isEndless
+          ? Math.max(current.endlessStats.bestWave, progress.waveReached)
+          : current.endlessStats.bestWave,
+        bestScore: progress.isEndless
+          ? Math.max(current.endlessStats.bestScore, progress.score)
+          : current.endlessStats.bestScore,
+        totalReactions: current.endlessStats.totalReactions + Math.max(0, progress.reactionsDelta),
+        totalShieldsBroken: current.endlessStats.totalShieldsBroken + Math.max(0, progress.shieldsDelta),
+      };
+      const newlyUnlocked = evaluateNewMilestones(
+        nextStats,
+        current.unlockedAchievements,
+        current.stageStars
+      );
+      if (newlyUnlocked.length === 0) return false;
+
+      const crystalsEarned = newlyUnlocked.reduce((s, b) => s + b.crystalReward, 0);
+      const nextSave: SaveProgress = {
+        ...current,
+        crystals: current.crystals + crystalsEarned,
+        unlockedAchievements: Array.from(
+          new Set([...current.unlockedAchievements, ...newlyUnlocked.map((b) => b.id)])
+        ),
+        endlessStats: nextStats,
+      };
+      saveRef.current = nextSave;
+      setSave(nextSave);
+      enqueueBadgeToasts(newlyUnlocked);
+      return true;
+    },
+    [enqueueBadgeToasts]
+  );
+
+  const applyReactionKillsToBounties = useCallback(
+    (
+      current: DailyBountyState,
+      deltas: Partial<Record<ReactionId, number>>
+    ): { next: DailyBountyState; changed: boolean } => {
+      const todayKey = getLocalDateKey();
+      const base = current && current.dateKey === todayKey ? current : createDailyBountyState(todayKey);
+      let totalDelta = 0;
+      for (const v of Object.values(deltas)) {
+        if (typeof v === 'number' && v > 0) totalDelta += v;
+      }
+      let changed = base !== current;
+      if (totalDelta <= 0) return { next: base, changed };
+
+      const nextTasks = base.tasks.map((task) => {
+        const def = getDailyBountyById(task.id);
+        if (!def || task.progress >= def.target) return task;
+        const inc =
+          def.reactionId === 'any'
+            ? totalDelta
+            : Math.max(0, deltas[def.reactionId] ?? 0);
+        if (inc <= 0) return task;
+        const nextProgress = Math.min(def.target, task.progress + inc);
+        if (nextProgress !== task.progress) {
+          changed = true;
+          return { ...task, progress: nextProgress };
+        }
+        return task;
+      });
+      return { next: { dateKey: todayKey, tasks: nextTasks }, changed };
+    },
+    []
+  );
+
+  const pendingReactionKillsRef = useRef<Partial<Record<ReactionId, number>>>({});
+  const rkFlushTimerRef = useRef<number | null>(null);
+
+  const flushPendingReactionKills = useCallback(() => {
+    if (rkFlushTimerRef.current !== null) {
+      window.clearTimeout(rkFlushTimerRef.current);
+      rkFlushTimerRef.current = null;
+    }
+    const buf = pendingReactionKillsRef.current;
+    const keys = Object.keys(buf) as ReactionId[];
+    if (keys.length === 0) return;
+    pendingReactionKillsRef.current = {};
+    const current = saveRef.current;
+    const { next, changed } = applyReactionKillsToBounties(current.dailyBounties, buf);
+    if (!changed) return;
+    const nextSave: SaveProgress = {
+      ...current,
+      dailyBounties: next,
+    };
+    saveRef.current = nextSave;
+    setSave(nextSave);
+  }, [applyReactionKillsToBounties]);
+
+  const handleLiveReactionKills = useCallback(
+    (deltas: Partial<Record<ReactionId, number>>) => {
+      const buf = pendingReactionKillsRef.current;
+      for (const key of Object.keys(deltas) as ReactionId[]) {
+        const v = deltas[key] ?? 0;
+        if (v > 0) buf[key] = (buf[key] ?? 0) + v;
+      }
+      if (rkFlushTimerRef.current === null) {
+        rkFlushTimerRef.current = window.setTimeout(flushPendingReactionKills, 4000);
+      }
+    },
+    [flushPendingReactionKills]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rkFlushTimerRef.current !== null) {
+        window.clearTimeout(rkFlushTimerRef.current);
+        rkFlushTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleClaimDailyBounty = useCallback((taskId: string) => {
+    const current = saveRef.current;
+    const todayKey = getLocalDateKey();
+    if (!current.dailyBounties || current.dailyBounties.dateKey !== todayKey) {
+      const refreshed: SaveProgress = {
+        ...current,
+        dailyBounties: createDailyBountyState(todayKey),
+      };
+      saveRef.current = refreshed;
+      setSave(refreshed);
+      return;
+    }
+    const def = getDailyBountyById(taskId);
+    if (!def) return;
+    const idx = current.dailyBounties.tasks.findIndex((t) => t.id === taskId);
+    if (idx === -1) return;
+    const task = current.dailyBounties.tasks[idx];
+    if (task.claimed || task.progress < def.target) return;
+
+    const nextTasks = current.dailyBounties.tasks.map((t, i) =>
+      i === idx ? { ...t, claimed: true } : t
+    );
+    const nextSave: SaveProgress = {
+      ...current,
+      crystals: current.crystals + def.crystalReward,
+      rareMaterials: current.rareMaterials + def.rareMaterialReward,
+      gold: current.gold + def.goldReward,
+      dailyBounties: {
+        ...current.dailyBounties,
+        tasks: nextTasks,
+      },
+    };
+    saveRef.current = nextSave;
+    setSave(nextSave);
+    sound.playAchievement('gold');
+  }, []);
+
+  const handleBattleFinish = useCallback(
+    (summary: BattleSummary) => {
+      const current = saveRef.current;
+      const rxDelta = Math.max(0, summary.reactionsTriggered - (summary.committedReactions ?? 0));
+      const shDelta = Math.max(0, summary.shieldsBroken - (summary.committedShields ?? 0));
+    const rkDeltas: Partial<Record<ReactionId, number>> = { ...pendingReactionKillsRef.current };
+    pendingReactionKillsRef.current = {};
+    if (rkFlushTimerRef.current !== null) {
+      window.clearTimeout(rkFlushTimerRef.current);
+      rkFlushTimerRef.current = null;
+    }
+    if (summary.reactionKills) {
+      for (const key of Object.keys(summary.reactionKills) as ReactionId[]) {
+        const diff = (summary.reactionKills[key] ?? 0) - (summary.committedReactionKills?.[key] ?? 0);
+        if (diff > 0) rkDeltas[key] = (rkDeltas[key] ?? 0) + diff;
+      }
+    }
+      const { next: nextDailyBounties } = applyReactionKillsToBounties(current.dailyBounties, rkDeltas);
+
+      if (summary.isEndless) {
+        const entryId = `endless_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const droppedCrystals = summary.arcaneCrystals ?? 0;
+        const rareMatBonus = summary.rareMaterialsBonus ?? Math.floor(droppedCrystals / 2);
+        const entry: EndlessScoreEntry = {
+          id: entryId,
+          playerName: current.commanderName,
+          playerTitle: current.equippedTitle ?? undefined,
+          score: summary.score ?? 0,
+          wave: summary.waveReached ?? 1,
+          kills: summary.kills,
+          reactions: summary.reactionsTriggered,
+          buffCount: summary.buffCount ?? 0,
+          eliteKills: summary.eliteKills ?? 0,
+          arcaneCrystals: droppedCrystals,
+          elapsedSeconds: summary.elapsedSeconds,
+          dateIso: new Date().toISOString().slice(0, 10),
+        };
+        const result = insertEndlessScore(current.endlessLeaderboard, entry);
+        const nextStats = {
+          bestWave: Math.max(current.endlessStats.bestWave, summary.waveReached ?? 1),
+          bestScore: Math.max(current.endlessStats.bestScore, summary.score ?? 0),
+          totalRuns: current.endlessStats.totalRuns + 1,
+          totalKills: current.endlessStats.totalKills + summary.kills,
+          totalReactions: current.endlessStats.totalReactions + rxDelta,
+          totalShieldsBroken: current.endlessStats.totalShieldsBroken + shDelta,
+          totalBuffsPicked: current.endlessStats.totalBuffsPicked + (summary.buffCount ?? 0),
+          totalEliteKills: (current.endlessStats.totalEliteKills ?? 0) + (summary.eliteKills ?? 0),
+          totalArcaneCrystals: (current.endlessStats.totalArcaneCrystals ?? 0) + droppedCrystals,
+        };
+        const newlyUnlocked = evaluateNewMilestones(
+          nextStats,
+          current.unlockedAchievements,
+          current.stageStars
+        );
+        const crystalsEarned = newlyUnlocked.reduce((s, b) => s + b.crystalReward, 0);
+        setLastEndlessMeta({
+          rank: result.rank,
+          isNewRecord: result.isNewRecord,
+          entryId,
+          newlyUnlocked,
+          crystalsEarned,
+        });
+        setLastCampaignBadges([]);
+        enqueueBadgeToasts(newlyUnlocked);
+        const nextSave: SaveProgress = {
+          ...current,
+          gold: current.gold + (summary.rewards?.gold ?? 0),
+          xp: current.xp + (summary.rewards?.xp ?? 0),
+          shards: current.shards + (summary.rewards?.shards ?? 0),
+          crystals: current.crystals + crystalsEarned + droppedCrystals,
+          rareMaterials: current.rareMaterials + rareMatBonus,
+          unlockedAchievements: Array.from(
+            new Set([...current.unlockedAchievements, ...newlyUnlocked.map((b) => b.id)])
+          ),
+          endlessStats: nextStats,
+          endlessLeaderboard: result.board,
+          dailyBounties: nextDailyBounties,
+        };
+        saveRef.current = nextSave;
+        setSave(nextSave);
+        return;
+      }
+
+      const nextStats = {
+        ...current.endlessStats,
+        totalReactions: current.endlessStats.totalReactions + rxDelta,
+        totalShieldsBroken: current.endlessStats.totalShieldsBroken + shDelta,
+      };
+      const nextStageStars =
+        summary.victory && summary.rewards
+          ? {
+              ...current.stageStars,
+              [summary.stageId]: Math.max(current.stageStars[summary.stageId] ?? 0, summary.stars),
+            }
+          : current.stageStars;
+      const newlyUnlocked = evaluateNewMilestones(
+        nextStats,
+        current.unlockedAchievements,
+        nextStageStars
+      );
+      const crystalsEarned = newlyUnlocked.reduce((s, b) => s + b.crystalReward, 0);
+      setLastCampaignBadges(newlyUnlocked);
+      enqueueBadgeToasts(newlyUnlocked);
+
+      const nextSave: SaveProgress = {
+        ...current,
+        gold: current.gold + (summary.victory && summary.rewards ? summary.rewards.gold : 0),
+        xp: current.xp + (summary.victory && summary.rewards ? summary.rewards.xp : 0),
+        shards: current.shards + (summary.victory && summary.rewards ? summary.rewards.shards : 0),
+        rareMaterials:
+          current.rareMaterials +
+          (summary.victory && summary.rewards ? summary.rewards.rareMaterials ?? 0 : 0),
+        crystals: current.crystals + crystalsEarned,
+        stageStars: nextStageStars,
+        unlockedAchievements: Array.from(
+          new Set([...current.unlockedAchievements, ...newlyUnlocked.map((b) => b.id)])
+        ),
+        endlessStats: nextStats,
+        dailyBounties: nextDailyBounties,
+      };
+      saveRef.current = nextSave;
+      setSave(nextSave);
+    },
+    [applyReactionKillsToBounties, enqueueBadgeToasts]
+  );
 
   const handleSelectStage = useCallback((stage: StageDef) => {
     sound.playSelect();
     clearActiveBattle();
     setResumeSnapshot(null);
     setLastEndlessMeta(null);
+    setLastCampaignBadges([]);
     setActiveStage(stage);
     setScreen('PLAYING');
   }, []);
@@ -440,7 +803,7 @@ export default function App() {
       {/* TITLE SCREEN */}
       {screen === 'TITLE' && (
         <div
-          className="relative flex flex-col items-center justify-center w-full h-full px-6 text-center overflow-hidden"
+          className="relative w-full h-full overflow-y-auto tactical-scroll px-4 sm:px-6 text-center"
           style={{
             background: 'radial-gradient(circle at 50% 45%, #1c2436 0%, #0e141c 75%)',
           }}
@@ -451,10 +814,10 @@ export default function App() {
               alt="元素防线主视觉"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
-              className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-center opacity-75"
+              className="pointer-events-none select-none fixed inset-0 w-full h-full object-cover object-center opacity-75"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0b1019]/70 via-[#0b1019]/58 to-[#0b1019]/88" />
+          <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#0b1019]/70 via-[#0b1019]/58 to-[#0b1019]/88" />
           <TitleAmbientCanvas paused={Boolean(encyclopediaTab || showLeaderboard || showAudioSettings)} />
 
           {/* Top-right Audio Controls */}
@@ -481,7 +844,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="relative z-10 flex flex-col items-center max-w-2xl [@media(max-height:500px)]:py-2">
+          <div className="relative z-10 min-h-full flex flex-col items-center justify-center py-14 sm:py-8 [@media(max-height:500px)]:py-3 mx-auto max-w-3xl">
             <div className="flex items-center gap-2 mb-5 [@media(max-height:500px)]:mb-2">
               {(['pyro', 'hydro', 'cryo', 'electro', 'anemo', 'geo'] as const).map((el) => (
                 <ElementGlyph key={el} element={el} size="md" />
@@ -577,7 +940,16 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mt-8 [@media(max-height:500px)]:mt-3.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/90">
+            <div className="w-full mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 text-left">
+              <DailyBountyPanel
+                dailyBounties={save.dailyBounties}
+                rareMaterials={save.rareMaterials}
+                onClaim={handleClaimDailyBounty}
+                variant="title"
+              />
+            </div>
+
+            <div className="mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/90">
               <span>15 个章节关卡</span>
               <span aria-hidden="true">·</span>
               <span>25 种像素元素怪兽</span>
@@ -604,6 +976,7 @@ export default function App() {
             setShowAudioSettings(true);
           }}
           onToggleMute={handleToggleMute}
+          onClaimBounty={handleClaimDailyBounty}
         />
       )}
 
@@ -615,18 +988,26 @@ export default function App() {
           save={save}
           nextStage={nextStage}
           lastEndlessMeta={lastEndlessMeta}
+          lastCampaignBadges={lastCampaignBadges}
           initialSnapshot={resumeSnapshot}
           onConsumeSnapshot={() => setResumeSnapshot(null)}
           onBattleFinish={handleBattleFinish}
+          onLiveBattleMilestoneCheck={handleLiveBattleMilestoneCheck}
+          onLiveReactionKills={handleLiveReactionKills}
           onExitToSelect={() => {
+            flushPendingReactionKills();
             clearActiveBattle();
+            void clearActiveBattleAsync();
             setResumeSnapshot(null);
+            setLastCampaignBadges([]);
             setBattleHasBoss(false);
             setScreen('STAGE_SELECT');
           }}
           onNextStage={(stage) => {
             clearActiveBattle();
+            void clearActiveBattleAsync();
             setResumeSnapshot(null);
+            setLastCampaignBadges([]);
             setBattleHasBoss(false);
             setActiveStage(stage);
           }}
@@ -699,14 +1080,33 @@ export default function App() {
         </div>
       )}
 
-      {/* Portrait Mobile Orientation Guide (per Section 11) */}
-      <div className="landscape-hint fixed inset-0 z-[100] flex-col items-center justify-center gap-4 bg-[#0b111a]/96 p-6 text-center">
-        <RotateCw className="w-10 h-10 text-amber-400" style={{ animation: 'portrait-alert 2s infinite' }} />
-        <h2 className="text-lg font-bold text-slate-100">请横屏游玩</h2>
-        <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-          《元素防线》采用 16:9 横屏六路战场设计，旋转设备至横屏可获得最佳部署视野与触控热区。
-        </p>
-      </div>
+      {/* Top-Right Achievement Unlock Toast (non-interrupting, animated + SFX) */}
+      {activeToastBadge && (
+        <AchievementToast
+          badge={activeToastBadge}
+          queueCount={badgeToastQueue.length}
+          inBattle={screen === 'PLAYING'}
+          onDismiss={handleDismissBadgeToast}
+        />
+      )}
+
+      {/* Portrait Mobile Orientation Guide (dismissible so mobile portrait stays usable) */}
+      {!portraitDismissed && (
+        <div className="landscape-hint fixed inset-0 z-[100] flex-col items-center justify-center gap-4 bg-[#0b111a]/96 p-6 text-center">
+          <RotateCw className="w-10 h-10 text-amber-400" style={{ animation: 'portrait-alert 2s infinite' }} />
+          <h2 className="text-lg font-bold text-slate-100">建议横屏游玩</h2>
+          <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+            《元素防线》采用 16:9 横屏六路战场设计，旋转设备至横屏可获得最佳部署视野与触控热区。
+          </p>
+          <button
+            type="button"
+            onClick={() => setPortraitDismissed(true)}
+            className="px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg transition-colors"
+          >
+            继续竖屏浏览
+          </button>
+        </div>
+      )}
     </div>
   );
 }

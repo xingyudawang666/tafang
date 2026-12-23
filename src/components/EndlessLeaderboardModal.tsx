@@ -112,6 +112,8 @@ export function EndlessLeaderboardModal({
                     <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">积分</th>
                     <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">波次</th>
                     <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">击杀</th>
+                    <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">精英</th>
+                    <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">结晶</th>
                     <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">反应</th>
                     <th className="py-2 pr-3 font-medium text-right whitespace-nowrap">强化</th>
                     <th className="py-2 text-right font-medium whitespace-nowrap">用时</th>
@@ -159,6 +161,12 @@ export function EndlessLeaderboardModal({
                         </td>
                         <td className="py-2.5 pr-3 text-right text-slate-300">
                           {item.kills}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right text-rose-300 font-semibold">
+                          {item.eliteKills ?? 0}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right text-cyan-300 font-semibold">
+                          {item.arcaneCrystals ?? 0}
                         </td>
                         <td className="py-2.5 pr-3 text-right text-purple-300">
                           {item.reactions}

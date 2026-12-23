@@ -1,5 +1,6 @@
 import {
   ELEMENT_META,
+  ELITE_AFFIX_BY_ID,
   ENEMIES,
   GRID_COLS,
   GRID_ROWS,
@@ -21,6 +22,7 @@ export interface BoardLayout {
   tileH: number;
   gridW: number;
   gridH: number;
+  rows: number;
 }
 
 export interface HoverState {
@@ -154,16 +156,23 @@ const THEME_PALETTES: Record<
   },
 };
 
-export function computeBoardLayout(width: number, height: number): BoardLayout {
+export function computeBoardLayout(width: number, height: number, rows = GRID_ROWS): BoardLayout {
+  const isCompact = width < 760 || height <= 500;
   // Reserve comfortable space for Base Fortress (left) and Rift Spawn Gate (right)
-  const sideMargin = Math.max(66, Math.min(118, width * 0.088));
-  const topPad = Math.max(18, Math.min(40, height * 0.07));
-  const bottomPad = Math.max(16, Math.min(34, height * 0.06));
-  const availW = Math.max(320, width - sideMargin * 2);
-  const availH = Math.max(180, height - topPad - bottomPad);
+  const sideMargin = isCompact
+    ? Math.max(46, Math.min(74, width * 0.082))
+    : Math.max(66, Math.min(118, width * 0.088));
+  const topPad = isCompact
+    ? Math.max(10, Math.min(22, height * 0.038))
+    : Math.max(18, Math.min(40, height * 0.07));
+  const bottomPad = isCompact
+    ? Math.max(8, Math.min(18, height * 0.032))
+    : Math.max(16, Math.min(34, height * 0.06));
+  const availW = Math.max(260, width - sideMargin * 2);
+  const availH = Math.max(150, height - topPad - bottomPad);
 
-  const idealAspect = 1.12; // tile slightly wider than tall for crisp landscape balance
-  let tileH = availH / GRID_ROWS;
+  const idealAspect = isCompact ? 1.16 : 1.12; // slightly wider tiles fit phone landscape comfortably
+  let tileH = availH / rows;
   let tileW = tileH * idealAspect;
   if (tileW * GRID_COLS > availW) {
     tileW = availW / GRID_COLS;
@@ -171,11 +180,11 @@ export function computeBoardLayout(width: number, height: number): BoardLayout {
   }
 
   const gridW = tileW * GRID_COLS;
-  const gridH = tileH * GRID_ROWS;
+  const gridH = tileH * rows;
   const gridX = (width - gridW) / 2;
   const gridY = topPad + (availH - gridH) / 2;
 
-  return { width, height, gridX, gridY, tileW, tileH, gridW, gridH };
+  return { width, height, gridX, gridY, tileW, tileH, gridW, gridH, rows };
 }
 
 // Cached 48x48 offscreen radial glow canvases to eliminate per-frame createRadialGradient lag
@@ -212,10 +221,122 @@ function getGlowCanvas(color: string, coreColor?: string): HTMLCanvasElement | n
   return c;
 }
 
+// Cached offscreen text sprites to eliminate per-frame CJK strokeText/font rasterization stalls
+interface TextSpriteEntry {
+  canvas: HTMLCanvasElement;
+  w: number;
+  h: number;
+  pad: number;
+}
+const textSpriteCache = new Map<string, TextSpriteEntry>();
+const TEXT_SPRITE_SCALE = 2;
+let sharedMeasureCtx: CanvasRenderingContext2D | null = null;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (sharedMeasureCtx) return sharedMeasureCtx;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  sharedMeasureCtx = c.getContext('2d');
+  return sharedMeasureCtx;
+}
+
+function isDynamicNumericText(text: string): boolean {
+  const len = text.length;
+  if (len === 0 || len > 8) return false;
+  const c0 = text.charCodeAt(0);
+  // Starts with digit (48-57), '+' (43), or '-' (45)
+  if ((c0 >= 48 && c0 <= 57) || c0 === 43 || c0 === 45) {
+    for (let i = 1; i < len; i++) {
+      const c = text.charCodeAt(i);
+      if (!((c >= 48 && c <= 57) || c === 33 || c === 46)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function drawCachedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  fontSize: number,
+  isBold: boolean,
+  align: CanvasTextAlign = 'center',
+  baseline: CanvasTextBaseline = 'middle',
+  strokeDark = false
+) {
+  if (!text) return;
+  const fs = Math.max(7, Math.round(fontSize));
+
+  // Fast path: dynamic floating damage numbers never allocate offscreen <canvas> or thrash LRU cache!
+  if (isDynamicNumericText(text)) {
+    ctx.font = `${isBold ? 700 : 600} ${fs}px "JetBrains Mono", "Noto Sans SC", sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = baseline;
+    if (strokeDark) {
+      ctx.fillStyle = 'rgba(10,14,22,0.92)';
+      ctx.fillText(text, x + 1.2, y + 1.4);
+      ctx.fillText(text, x - 0.8, y + 0.8);
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+    return;
+  }
+
+  const key = `${text}|${color}|${fs}|${isBold ? 1 : 0}|${strokeDark ? 1 : 0}`;
+  let entry = textSpriteCache.get(key);
+  if (!entry) {
+    if (typeof document === 'undefined') return;
+    if (textSpriteCache.size >= 320) {
+      // Evict oldest slice only when static label cache genuinely fills
+      let drop = 48;
+      for (const k of textSpriteCache.keys()) {
+        textSpriteCache.delete(k);
+        if (--drop <= 0) break;
+      }
+    }
+    const font = `${isBold ? 700 : 600} ${fs}px "Noto Sans SC", "JetBrains Mono", sans-serif`;
+    const mctx = getMeasureCtx();
+    if (!mctx) return;
+    mctx.font = font;
+    const textW = Math.ceil(mctx.measureText(text).width);
+    const pad = strokeDark ? 4 : 2;
+    const w = Math.max(1, textW + pad * 2);
+    const h = Math.max(1, Math.ceil(fs * 1.35) + pad * 2);
+    const c = document.createElement('canvas');
+    c.width = w * TEXT_SPRITE_SCALE;
+    c.height = h * TEXT_SPRITE_SCALE;
+    const tctx = c.getContext('2d');
+    if (!tctx) return;
+    tctx.scale(TEXT_SPRITE_SCALE, TEXT_SPRITE_SCALE);
+    tctx.font = font;
+    tctx.textAlign = 'center';
+    tctx.textBaseline = 'middle';
+    if (strokeDark) {
+      tctx.lineWidth = Math.max(2.4, fs * 0.22);
+      tctx.lineJoin = 'round';
+      tctx.strokeStyle = 'rgba(10,14,22,0.92)';
+      tctx.strokeText(text, w / 2, h / 2);
+    }
+    tctx.fillStyle = color;
+    tctx.fillText(text, w / 2, h / 2);
+    entry = { canvas: c, w, h, pad };
+    textSpriteCache.set(key, entry);
+  }
+  let dx = x - entry.w / 2;
+  if (align === 'left') dx = x - entry.pad;
+  else if (align === 'right') dx = x - entry.w + entry.pad;
+  let dy = y - entry.h / 2;
+  if (baseline === 'top') dy = y - entry.pad;
+  else if (baseline === 'bottom') dy = y - entry.h + entry.pad;
+  ctx.drawImage(entry.canvas, dx, dy, entry.w, entry.h);
+}
+
 const sortedEnemiesBuf: ActiveEnemy[] = [];
-const previewRangeSet = new Set<string>();
-const shelteredTileSet = new Set<string>();
-const hoverShelterSet = new Set<string>();
+const previewRangeSet = new Set<number>();
+const shelteredTileSet = new Set<number>();
+const hoverShelterSet = new Set<number>();
 
 let arenaBgImg: HTMLImageElement | null = null;
 let arenaBgState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
@@ -244,20 +365,27 @@ function getStaticBoardCanvas(
   engine: GameEngine,
   layout: BoardLayout,
   pal: (typeof THEME_PALETTES)[StageDef['theme']],
-  bgImg: HTMLImageElement | null
+  bgImg: HTMLImageElement | null,
+  dpr: number
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const { width, height, gridX, gridY, tileW, tileH, gridW, gridH } = layout;
-  const key = `${engine.stage.id}|${width}|${height}|${bgImg ? 1 : 0}`;
+  const { width, height, gridX, gridY, tileW, tileH, gridW, gridH, rows } = layout;
+  const scaleDpr = Math.max(1, dpr);
+  const key = `${engine.stage.id}|${rows}|${width}|${height}|${scaleDpr.toFixed(2)}|${bgImg ? 1 : 0}`;
   if (staticBoardCache && staticBoardCache.key === key) {
     return staticBoardCache.canvas;
   }
 
   const canvas = staticBoardCache?.canvas ?? document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width));
-  canvas.height = Math.max(1, Math.round(height));
-  const bctx = canvas.getContext('2d', { alpha: false });
+  canvas.width = Math.max(1, Math.round(width * scaleDpr));
+  canvas.height = Math.max(1, Math.round(height * scaleDpr));
+  const bctx = canvas.getContext('2d');
   if (!bctx) return null;
+
+  bctx.save();
+  bctx.scale(scaleDpr, scaleDpr);
+  bctx.imageSmoothingEnabled = true;
+  bctx.imageSmoothingQuality = 'high';
 
   // Solid dark base + optional baked arena key art (zero per-frame DOM <img> compositing!)
   bctx.fillStyle = '#0e141c';
@@ -310,8 +438,8 @@ function getStaticBoardCanvas(
     bctx.fill();
   }
 
-  // Static 6x8 tiles + chasm tiles + coordinate labels
-  for (let r = 0; r < GRID_ROWS; r++) {
+  // Static dynamic-row tiles + chasm tiles + coordinate labels
+  for (let r = 0; r < rows; r++) {
     const ry = gridY + r * tileH;
     for (let c = 0; c < GRID_COLS; c++) {
       const tx = gridX + c * tileW;
@@ -363,7 +491,7 @@ function getStaticBoardCanvas(
         bctx.stroke();
       }
 
-      if (r === GRID_ROWS - 1) {
+      if (r === rows - 1) {
         bctx.fillStyle = 'rgba(148,163,184,0.28)';
         bctx.font = `500 9.5px "JetBrains Mono", monospace`;
         bctx.textAlign = 'center';
@@ -377,6 +505,7 @@ function getStaticBoardCanvas(
     bctx.fillText(`L${r + 1}`, gridX - 13, ry + tileH / 2);
   }
 
+  bctx.restore();
   staticBoardCache = { key, canvas };
   return canvas;
 }
@@ -384,7 +513,7 @@ function getStaticBoardCanvas(
 export function pointToCell(layout: BoardLayout, px: number, py: number): { row: number; col: number } | null {
   const col = Math.floor((px - layout.gridX) / layout.tileW);
   const row = Math.floor((py - layout.gridY) / layout.tileH);
-  if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) return null;
+  if (row < 0 || row >= layout.rows || col < 0 || col >= GRID_COLS) return null;
   return { row, col };
 }
 
@@ -393,7 +522,8 @@ export function renderBattlefield(
   engine: GameEngine,
   layout: BoardLayout,
   hover: HoverState | null,
-  timeSec: number
+  timeSec: number,
+  dpr = 1
 ) {
   const pal = THEME_PALETTES[engine.stage.theme];
   const { width, height, gridX, gridY, tileW, tileH } = layout;
@@ -410,7 +540,7 @@ export function renderBattlefield(
 
   // 1. Blit pre-baked static 6x8 board + background + frame in ONE drawImage call
   const bgImg = getArenaBgImage();
-  const staticBoard = getStaticBoardCanvas(engine, layout, pal, bgImg);
+  const staticBoard = getStaticBoardCanvas(engine, layout, pal, bgImg, dpr);
   if (staticBoard) {
     ctx.drawImage(staticBoard, 0, 0, width, height);
   } else {
@@ -422,15 +552,16 @@ export function renderBattlefield(
   const activeDef = hover?.deployingDefId ? OPERATOR_BY_ID[hover.deployingDefId] : null;
   const selectedOp = engine.selectedOpUid !== null ? engine.operators.find((o) => o.uid === engine.selectedOpUid) ?? null : null;
 
+  const rows = layout.rows;
   previewRangeSet.clear();
   if (activeDef && hover && hover.row >= 0 && hover.col >= 0) {
-    for (const t of getOperatorRangeTiles(activeDef, hover.row, hover.col)) {
-      previewRangeSet.add(`${t.row},${t.col}`);
+    for (const t of getOperatorRangeTiles(activeDef, hover.row, hover.col, rows)) {
+      previewRangeSet.add(t.row * GRID_COLS + t.col);
     }
   } else if (selectedOp) {
     const sDef = OPERATOR_BY_ID[selectedOp.defId];
-    for (const t of getOperatorRangeTiles(sDef, selectedOp.row, selectedOp.col)) {
-      previewRangeSet.add(`${t.row},${t.col}`);
+    for (const t of getOperatorRangeTiles(sDef, selectedOp.row, selectedOp.col, rows)) {
+      previewRangeSet.add(t.row * GRID_COLS + t.col);
     }
   }
 
@@ -445,8 +576,8 @@ export function renderBattlefield(
           for (let dc = -1; dc <= 1; dc++) {
             const rr = op.row + dr;
             const cc = op.col + dc;
-            if (rr >= 0 && rr < GRID_ROWS && cc >= 0 && cc < GRID_COLS) {
-              shelteredTileSet.add(`${rr},${cc}`);
+            if (rr >= 0 && rr < rows && cc >= 0 && cc < GRID_COLS) {
+              shelteredTileSet.add(rr * GRID_COLS + cc);
             }
           }
         }
@@ -459,16 +590,17 @@ export function renderBattlefield(
       for (let dc = -1; dc <= 1; dc++) {
         const rr = hover.row + dr;
         const cc = hover.col + dc;
-        if (rr >= 0 && rr < GRID_ROWS && cc >= 0 && cc < GRID_COLS) {
-          hoverShelterSet.add(`${rr},${cc}`);
+        if (rr >= 0 && rr < rows && cc >= 0 && cc < GRID_COLS) {
+          hoverShelterSet.add(rr * GRID_COLS + cc);
         }
       }
     }
   }
 
-  // Interactive tile features (only iterate actual features on this stage!)
+  // Interactive tile features (only iterate actual features on this stage & inside active rows!)
   if (engine.stage.tileFeatures) {
     for (const tf of engine.stage.tileFeatures) {
+      if (tf.row >= rows) continue;
       const tx = gridX + tf.col * tileW;
       const ry = gridY + tf.row * tileH;
       drawTileFeature(ctx, tx, ry, tileW, tileH, tf, engine.tileCooldowns.get(`${tf.row},${tf.col}`) ?? 0, timeSec);
@@ -483,11 +615,12 @@ export function renderBattlefield(
     Boolean(hover?.deployingDefId);
 
   if (hasTileOverlays) {
-    for (let r = 0; r < GRID_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       const ry = gridY + r * tileH;
+      const rowBase = r * GRID_COLS;
       for (let c = 0; c < GRID_COLS; c++) {
         const tx = gridX + c * tileW;
-        const key = `${r},${c}`;
+        const key = rowBase + c;
         const isBlockedCell = engine.stage.blockedCells?.some((b) => b.row === r && b.col === c);
 
         if (!isBlockedCell && (shelteredTileSet.has(key) || hoverShelterSet.has(key))) {
@@ -509,11 +642,9 @@ export function renderBattlefield(
           ctx.fillStyle = hexWithAlpha(rangeColor, activeDef ? 0.19 : 0.12);
           roundRect(ctx, tx + 3, ry + 3, tileW - 6, tileH - 6, 6);
           ctx.fill();
-          ctx.strokeStyle = hexWithAlpha(rangeColor, activeDef ? 0.68 : 0.42);
+          ctx.strokeStyle = hexWithAlpha(rangeColor, activeDef ? 0.72 : 0.45);
           ctx.lineWidth = activeDef ? 2 : 1.25;
-          ctx.setLineDash([5, 4]);
           ctx.stroke();
-          ctx.setLineDash([]);
         }
 
         if (hover?.deployingDefId && hover.row === r && hover.col === c) {
@@ -575,16 +706,22 @@ export function renderBattlefield(
 
   // 6. Expanding shockwave ring effects (under entities)
   const unitScale = Math.min(tileW, tileH);
-  for (const ring of engine.rings) {
+  let compositeAdditive = false;
+  for (let i = 0; i < engine.rings.length; i++) {
+    const ring = engine.rings[i];
     if (ring.delay && ring.delay > 0) continue;
-    const progress = 1 - Math.max(0, ring.life) / ring.maxLife;
-    const alpha = Math.pow(Math.max(0, ring.life / ring.maxLife), 1.15);
+    const ratio = Math.max(0, ring.life / ring.maxLife);
+    const progress = 1 - ratio;
+    const alpha = ratio * Math.sqrt(ratio);
     const rx = gridX + ring.x * tileW;
     const ry = gridY + ring.y * tileH;
     const rad = Math.max(1, ring.radius * unitScale);
-    ctx.save();
-    if (ring.additive) ctx.globalCompositeOperation = 'lighter';
-    if (ring.fillAlpha && ring.fillAlpha > 0 && Number.isFinite(rx) && Number.isFinite(ry) && Number.isFinite(rad) && rad > 1) {
+    const wantAdd = Boolean(ring.additive);
+    if (wantAdd !== compositeAdditive) {
+      ctx.globalCompositeOperation = wantAdd ? 'lighter' : 'source-over';
+      compositeAdditive = wantAdd;
+    }
+    if (ring.fillAlpha && ring.fillAlpha > 0 && rad > 1) {
       ctx.fillStyle = hexWithAlpha(ring.color, ring.fillAlpha * alpha * 0.42);
       ctx.beginPath();
       ctx.arc(rx, ry, rad, 0, Math.PI * 2);
@@ -592,19 +729,32 @@ export function renderBattlefield(
     }
     ctx.strokeStyle = hexWithAlpha(ring.color, alpha * 0.9);
     ctx.lineWidth = Math.max(1, ring.lineWidth * (1 - progress * 0.45));
-    if (ring.dashed) ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    ctx.arc(rx, ry, rad, 0, Math.PI * 2);
-    ctx.stroke();
-    if (ring.dashed) ctx.setLineDash([]);
-    ctx.restore();
+    if (ring.dashed) {
+      // Fast segmented ring instead of slow setLineDash software tessellation
+      const rot = progress * 1.4;
+      for (let s = 0; s < 4; s++) {
+        const a0 = rot + s * 1.5708;
+        ctx.beginPath();
+        ctx.arc(rx, ry, rad, a0, a0 + 1.05);
+        ctx.stroke();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  if (compositeAdditive) {
+    ctx.globalCompositeOperation = 'source-over';
+    compositeAdditive = false;
   }
 
   // 7. Draw operators with assigned slot keycaps & environmental shelter status
-  engine.operators.forEach((op, idx) => {
-    const hotkey = idx < SKILL_HOTKEYS.length ? SKILL_HOTKEYS[idx] : null;
+  for (let i = 0; i < engine.operators.length; i++) {
+    const op = engine.operators[i];
+    const hotkey = i < SKILL_HOTKEYS.length ? SKILL_HOTKEYS[i] : null;
     drawOperator(ctx, layout, op, op.uid === engine.selectedOpUid, hotkey, engine.getOperatorEnvStatus(op), timeSec);
-  });
+  }
 
   // 8. Draw enemies (depth sorted by lane then x, reusing buffer to cut GC)
   sortedEnemiesBuf.length = 0;
@@ -617,11 +767,11 @@ export function renderBattlefield(
     drawEnemy(ctx, layout, enemy, enemy.uid === engine.selectedEnemyUid, timeSec);
   }
 
-  // 9. Draw projectiles
-  for (const p of engine.projectiles) {
+  // 9. Draw projectiles (save/restore only when rotating cryo shards)
+  for (let i = 0; i < engine.projectiles.length; i++) {
+    const p = engine.projectiles[i];
     const px = gridX + p.x * tileW;
     const py = gridY + p.y * tileH;
-    ctx.save();
     if (p.kind === 'electro_bolt') {
       ctx.strokeStyle = '#E9D5FF';
       ctx.lineWidth = 3;
@@ -631,6 +781,7 @@ export function renderBattlefield(
       ctx.lineTo(px + Math.cos(ang) * 8, py + Math.sin(ang) * 8);
       ctx.stroke();
     } else if (p.kind === 'cryo_shard') {
+      ctx.save();
       ctx.fillStyle = '#CFFAFE';
       ctx.strokeStyle = '#06B6D4';
       ctx.lineWidth = 1.5;
@@ -645,6 +796,7 @@ export function renderBattlefield(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     } else if (p.kind === 'heal_orb') {
       ctx.fillStyle = '#6EE7B7';
       ctx.beginPath();
@@ -668,81 +820,101 @@ export function renderBattlefield(
       ctx.beginPath();
       ctx.arc(px, py, p.radius * 0.45, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
-    ctx.restore();
   }
 
-  // 10. Draw lightning arcs
-  for (const arc of engine.arcs) {
-    const alpha = Math.max(0, arc.life / arc.maxLife);
-    ctx.save();
-    ctx.strokeStyle = hexWithAlpha(arc.color, alpha);
-    ctx.lineWidth = arc.width;
+  // 10. Draw lightning arcs (single state setup per pass)
+  if (engine.arcs.length > 0) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.beginPath();
-    arc.points.forEach((pt, idx) => {
-      const ax = gridX + pt.x * tileW;
-      const ay = gridY + pt.y * tileH;
-      if (idx === 0) ctx.moveTo(ax, ay);
-      else ctx.lineTo(ax, ay);
-    });
-    ctx.stroke();
-    ctx.strokeStyle = hexWithAlpha('#FFFFFF', alpha * 0.8);
-    ctx.lineWidth = arc.width * 0.45;
-    ctx.stroke();
-    ctx.restore();
+    for (let i = 0; i < engine.arcs.length; i++) {
+      const arc = engine.arcs[i];
+      const alpha = Math.max(0, arc.life / arc.maxLife);
+      const pts = arc.points;
+      ctx.strokeStyle = hexWithAlpha(arc.color, alpha);
+      ctx.lineWidth = arc.width;
+      ctx.beginPath();
+      for (let j = 0; j < pts.length; j++) {
+        const ax = gridX + pts[j].x * tileW;
+        const ay = gridY + pts[j].y * tileH;
+        if (j === 0) ctx.moveTo(ax, ay);
+        else ctx.lineTo(ax, ay);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = hexWithAlpha('#FFFFFF', alpha * 0.8);
+      ctx.lineWidth = arc.width * 0.45;
+      ctx.stroke();
+    }
   }
 
-  // 10b. Radial elemental reaction bloom flashes (cached glow sprite, additive illumination)
-  for (const fl of engine.flashes) {
-    const ratio = Math.max(0, fl.life / fl.maxLife);
-    const alpha = Math.pow(ratio, 1.4) * fl.intensity;
-    if (alpha <= 0.01) continue;
-    const fx = gridX + fl.x * tileW;
-    const fy = gridY + fl.y * tileH;
-    const rad = Math.max(8, fl.radius * unitScale * (0.72 + (1 - ratio) * 0.55));
-    if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(rad) || rad <= 0) continue;
-    const glow = getGlowCanvas(fl.color, fl.coreColor ?? '#FFFFFF');
-    if (!glow) continue;
-    ctx.save();
+  // 10b. Radial elemental reaction bloom flashes (cached glow sprite, batched additive pass)
+  if (engine.flashes.length > 0) {
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = Math.min(1, alpha);
-    ctx.drawImage(glow, fx - rad, fy - rad, rad * 2, rad * 2);
-    ctx.restore();
+    compositeAdditive = true;
+    for (let i = 0; i < engine.flashes.length; i++) {
+      const fl = engine.flashes[i];
+      const ratio = Math.max(0, fl.life / fl.maxLife);
+      const alpha = ratio * ratio * fl.intensity;
+      if (alpha <= 0.01) continue;
+      const fx = gridX + fl.x * tileW;
+      const fy = gridY + fl.y * tileH;
+      const rad = Math.max(8, fl.radius * unitScale * (0.72 + (1 - ratio) * 0.55));
+      const glow = getGlowCanvas(fl.color, fl.coreColor ?? '#FFFFFF');
+      if (!glow) continue;
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.drawImage(glow, fx - rad, fy - rad, rad * 2, rad * 2);
+    }
+    ctx.globalAlpha = 1;
   }
 
-  // 11. Draw particles (pass 1: soft smoke & mist clouds underneath glowing sparks)
-  for (const pt of engine.particles) {
-    if (pt.shape === 'smoke' || pt.shape === 'mist') {
-      drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+  // 11. Draw particles (pass 1: soft smoke & mist clouds, pass 2: non-additive crisp, pass 3: additive glow)
+  const ptCount = engine.particles.length;
+  if (ptCount > 0) {
+    if (compositeAdditive) {
+      ctx.globalCompositeOperation = 'source-over';
+      compositeAdditive = false;
     }
-  }
-  // Pass 2: crisp & additive sparks, ice shards, crystals, lightning bolts, vortex blades
-  for (const pt of engine.particles) {
-    if (pt.shape !== 'smoke' && pt.shape !== 'mist') {
-      drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+    for (let i = 0; i < ptCount; i++) {
+      const pt = engine.particles[i];
+      if (pt.shape === 'smoke' || pt.shape === 'mist') {
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+      }
     }
+    for (let i = 0; i < ptCount; i++) {
+      const pt = engine.particles[i];
+      if (pt.shape !== 'smoke' && pt.shape !== 'mist' && !pt.additive) {
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+      }
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    compositeAdditive = true;
+    for (let i = 0; i < ptCount; i++) {
+      const pt = engine.particles[i];
+      if (pt.shape !== 'smoke' && pt.shape !== 'mist' && pt.additive) {
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    compositeAdditive = false;
+    ctx.globalAlpha = 1;
+  } else if (compositeAdditive) {
+    ctx.globalCompositeOperation = 'source-over';
+    compositeAdditive = false;
   }
 
-  // 12. Floating damage & reaction texts
-  for (const t of engine.texts) {
+  // 12. Floating damage & reaction texts (cached offscreen sprites — zero per-frame CJK strokeText lag!)
+  for (let i = 0; i < engine.texts.length; i++) {
+    const t = engine.texts[i];
     const alpha = Math.max(0, Math.min(1, (t.life / t.maxLife) * 1.4));
+    if (alpha <= 0.02) continue;
     const tx = gridX + t.x * tileW;
     const ty = gridY + t.y * tileH;
     const fontSize = Math.round((t.isBold ? 15 : 12.5) * t.scale);
-    ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = `${t.isBold ? 700 : 600} ${fontSize}px "Noto Sans SC", "JetBrains Mono", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(10,14,22,0.9)';
-    ctx.strokeText(t.text, tx, ty);
-    ctx.fillStyle = t.color;
-    ctx.fillText(t.text, tx, ty);
-    ctx.restore();
+    drawCachedText(ctx, t.text, tx, ty, t.color, fontSize, Boolean(t.isBold), 'center', 'middle', true);
   }
+  ctx.globalAlpha = 1;
 
   // Red vignette flash on base hit
   if (engine.baseHitFlash > 0.01) {
@@ -882,12 +1054,13 @@ function drawRiftPortals(
   riftColor: string,
   timeSec: number
 ) {
-  const { gridX, gridW, gridY, tileH } = layout;
+  const { gridX, gridW, gridY, tileH, rows } = layout;
   const rx = gridX + gridW + 26;
+  const activeLanes = engine.getActiveLanes();
 
-  for (let r = 0; r < GRID_ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     const cy = gridY + (r + 0.5) * tileH;
-    const isActive = engine.stage.activeLanes.includes(r);
+    const isActive = activeLanes.includes(r);
     const pulse = 1 + Math.sin(timeSec * 3.2 + r * 1.4) * 0.1;
 
     ctx.save();
@@ -913,7 +1086,7 @@ function drawRiftPortals(
   }
 
   ctx.save();
-  ctx.translate(rx + 28, gridY + (GRID_ROWS * tileH) / 2);
+  ctx.translate(rx + 28, gridY + (rows * tileH) / 2);
   ctx.rotate(Math.PI / 2);
   ctx.fillStyle = 'rgba(203,213,225,0.65)';
   ctx.font = `600 11px "Noto Sans SC", sans-serif`;
@@ -945,12 +1118,8 @@ function drawTileFeature(
   ctx.fill();
 
   ctx.strokeStyle = isMineReloading ? 'rgba(148,163,184,0.3)' : hexWithAlpha(meta.color, 0.55 + pulse * 0.2);
-  ctx.lineWidth = 1.6;
-  if (tf.type === 'rift_portal') {
-    ctx.setLineDash([4, 3]);
-  }
+  ctx.lineWidth = tf.type === 'rift_portal' ? 2.0 : 1.6;
   ctx.stroke();
-  ctx.setLineDash([]);
 
   // Minimal center emblem
   if (tf.type === 'rift_portal') {
@@ -1011,16 +1180,19 @@ function drawOperator(
     ctx.stroke();
   }
 
-  // Skill ready golden halo
+  // Skill ready golden halo (segmented arcs — no expensive setLineDash)
   if (op.skillCdLeft <= 0 && op.skillActiveLeft <= 0) {
     const p = 1 + Math.sin(timeSec * 5.2) * 0.08;
+    const rad = r * 1.15 * p;
+    const rot = timeSec * 1.8;
     ctx.strokeStyle = '#FACC15';
     ctx.lineWidth = 2;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 1.15 * p, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    for (let s = 0; s < 4; s++) {
+      const a0 = rot + s * 1.5708;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, a0, a0 + 1.05);
+      ctx.stroke();
+    }
   }
 
   // Active skill aura ring
@@ -1058,11 +1230,7 @@ function drawOperator(
   ctx.strokeStyle = el.color;
   ctx.lineWidth = 1.4;
   ctx.stroke();
-  ctx.fillStyle = el.text;
-  ctx.font = `700 ${Math.max(7, Math.round(pipRad * 1.1))}px "Noto Sans SC", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(el.short, pipX, pipY + 0.5);
+  drawCachedText(ctx, el.short, pipX, pipY + 0.5, el.text, Math.max(7, Math.round(pipRad * 1.1)), true, 'center', 'middle', false);
 
   // Chilled overlay ring when slowed by cryo enemy
   if (op.chillLeft && op.chillLeft > 0) {
@@ -1103,11 +1271,20 @@ function drawOperator(
   // Chapter 2/3 environmental DoT warning badge
   if (envStatus === 'cold_dot' || envStatus === 'heat_dot') {
     const pulse = 0.7 + Math.sin(timeSec * 6) * 0.3;
-    ctx.fillStyle = envStatus === 'cold_dot' ? `rgba(103,232,249,${pulse})` : `rgba(251,146,60,${pulse})`;
-    ctx.font = '700 8.5px "Noto Sans SC", monospace';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(envStatus === 'cold_dot' ? '寒-1' : '灼-1', barX + barW + 4, barY + 2);
+    ctx.globalAlpha = pulse;
+    drawCachedText(
+      ctx,
+      envStatus === 'cold_dot' ? '寒-1' : '灼-1',
+      barX + barW + 4,
+      barY + 2,
+      envStatus === 'cold_dot' ? '#67E8F9' : '#FB923C',
+      9,
+      true,
+      'left',
+      'middle',
+      false
+    );
+    ctx.globalAlpha = 1;
   }
 
   // Assigned skill hotkey badge at top-left of tile
@@ -1121,29 +1298,36 @@ function drawOperator(
     ctx.strokeStyle = ready ? '#FEF08A' : 'rgba(148,163,184,0.5)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = ready ? '#0F172A' : '#E2E8F0';
-    ctx.font = '700 8.5px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(hotkey, kx + 7, ky + 7);
+    drawCachedText(ctx, hotkey, kx + 7, ky + 7, ready ? '#0F172A' : '#E2E8F0', 9, true, 'center', 'middle', false);
   }
 
   // Subtle level micro-tag at top-right of tile
-  ctx.fillStyle = 'rgba(226,232,240,0.68)';
-  ctx.font = '600 8.5px "JetBrains Mono", monospace';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'top';
-  ctx.fillText(`L${op.level}`, layout.gridX + (op.col + 1) * layout.tileW - 5, layout.gridY + op.row * layout.tileH + 5);
+  drawCachedText(
+    ctx,
+    `L${op.level}`,
+    layout.gridX + (op.col + 1) * layout.tileW - 5,
+    layout.gridY + op.row * layout.tileH + 5,
+    'rgba(226,232,240,0.75)',
+    9,
+    false,
+    'right',
+    'top',
+    false
+  );
 
-  // Name label below operator feet
-  ctx.font = `700 ${Math.max(8.5, Math.round(r * 0.38))}px "Noto Sans SC", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.lineWidth = 2.6;
-  ctx.strokeStyle = 'rgba(10,14,22,0.92)';
-  ctx.strokeText(`${def.name}`, cx, cy + r * 0.74);
-  ctx.fillStyle = '#F8FAFC';
-  ctx.fillText(`${def.name}`, cx, cy + r * 0.74);
+  // Name label below operator feet (cached sprite)
+  drawCachedText(
+    ctx,
+    def.name,
+    cx,
+    cy + r * 0.74,
+    '#F8FAFC',
+    Math.max(9, Math.round(r * 0.38)),
+    true,
+    'center',
+    'top',
+    true
+  );
 
   // Block dots (bottom left corner of tile)
   const effBlock = op.defId === 'panshi' && op.skillActiveLeft > 0 ? op.block + 1 : op.block;
@@ -1169,43 +1353,39 @@ function drawOperatorShape(
   atkAnim: number,
   timeSec: number
 ) {
-  ctx.save();
-  ctx.translate(cx, cy);
-
-  // Pixel-friendly beveled metallic chess piece base disc (zero per-frame gradient allocations)
+  // Pixel-friendly beveled metallic chess piece base disc (no save/restore/translate churn)
   ctx.fillStyle = '#090E1A';
   ctx.beginPath();
-  ctx.ellipse(0, r * 0.42, r * 0.94, r * 0.46, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.42, r * 0.94, r * 0.46, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = hexWithAlpha(color, 0.85);
   ctx.beginPath();
-  ctx.ellipse(0, r * 0.34, r * 0.88, r * 0.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.34, r * 0.88, r * 0.4, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#141D2E';
   ctx.beginPath();
-  ctx.ellipse(0, r * 0.28, r * 0.78, r * 0.33, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.28, r * 0.78, r * 0.33, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#243248';
   ctx.beginPath();
-  ctx.ellipse(0, r * 0.25, r * 0.56, r * 0.22, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.25, r * 0.56, r * 0.22, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle rotating elemental glow dash on chess pedestal
-  ctx.save();
-  ctx.translate(0, r * 0.28);
-  ctx.scale(1, 0.42);
-  ctx.rotate(timeSec * 0.8);
+  // Rotating elemental glow arcs directly via ellipse (eliminates nested save/scale/restore)
+  const rot = timeSec * 0.8;
+  const erX = r * 0.74;
+  const erY = erX * 0.42;
   ctx.strokeStyle = hexWithAlpha(color, 0.65);
   ctx.lineWidth = 2.4;
-  ctx.setLineDash([7, 9]);
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.28, erX, erY, 0, rot, rot + 1.15);
   ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.28, erX, erY, 0, rot + Math.PI, rot + Math.PI + 1.15);
+  ctx.stroke();
 
   // Crisp pixel-art hero standing on the chess piece pedestal
   const bob = Math.sin(timeSec * 3.4) * 1.4 - atkAnim * 2.5;
@@ -1214,15 +1394,14 @@ function drawOperatorShape(
   if (sprite) {
     const drawSize = Math.round(r * 1.88);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sprite, Math.round(-drawSize / 2), Math.round(-drawSize * 0.66 + bob), drawSize, drawSize);
+    ctx.drawImage(sprite, Math.round(cx - drawSize / 2), Math.round(cy - drawSize * 0.66 + bob), drawSize, drawSize);
+    ctx.imageSmoothingEnabled = true;
   } else {
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(0, -r * 0.1, r * 0.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy - r * 0.1, r * 0.5, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  ctx.restore();
 }
 
 function drawEnemy(
@@ -1243,8 +1422,6 @@ function drawEnemy(
     : 0;
   const bob = e.frozenLeft > 0 ? 0 : isFlying ? 0 : Math.sin(e.walkPhase) * 2.2;
 
-  ctx.save();
-
   // Boss ground aura
   if (def.isBoss) {
     const p = 1 + Math.sin(timeSec * 4) * 0.08;
@@ -1252,6 +1429,15 @@ function drawEnemy(
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(cx, cy + r * 0.35, r * 1.1 * p, r * 0.52 * p, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (e.affixes.length > 0) {
+    // Endless elite affix pedestal glow ring
+    const afDef = ELITE_AFFIX_BY_ID[e.affixes[0]];
+    const pulse = 1 + Math.sin(timeSec * (e.frenzyTriggered ? 10 : 5)) * 0.07;
+    ctx.strokeStyle = e.frenzyTriggered ? 'rgba(251,113,133,0.9)' : hexWithAlpha(afDef.color, 0.85);
+    ctx.lineWidth = e.affixes.length >= 2 || e.frenzyTriggered ? 2.4 : 1.9;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.44, r * 1.02 * pulse, r * 0.42 * pulse, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -1264,16 +1450,18 @@ function drawEnemy(
     ctx.stroke();
   }
 
-  // Haste wind aura when buffed by anemo_harpy
+  // Haste wind aura when buffed by anemo_harpy (solid rotating arcs instead of slow setLineDash)
   if (e.hasteLeft && e.hasteLeft > 0) {
     const p = 1 + Math.sin(timeSec * 12) * 0.08;
+    const hRot = timeSec * 4;
     ctx.strokeStyle = 'rgba(52,211,153,0.78)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.35, r * 0.96 * p, r * 0.42 * p, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    for (let k = 0; k < 3; k++) {
+      const a0 = hRot + (k * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + r * 0.35, r * 0.96 * p, r * 0.42 * p, 0, a0, a0 + 1.0);
+      ctx.stroke();
+    }
   }
 
   // Elemental-tinted beveled chess piece pedestal base (or detached ground shadow + wind ring for flying units)
@@ -1285,11 +1473,9 @@ function drawEnemy(
     ctx.fill();
     ctx.strokeStyle = hexWithAlpha('#38BDF8', 0.42);
     ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.ellipse(cx, cy + r * 0.62, r * 0.8, r * 0.26, 0, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.48)';
     ctx.beginPath();
@@ -1305,10 +1491,10 @@ function drawEnemy(
     ctx.stroke();
   }
 
-  // Enemy pixel-art sprite (2-frame idle/walk animation, razor-sharp pixel scaling)
-  ctx.save();
+  // Enemy pixel-art sprite (direct offset math — eliminates nested save/translate/restore)
   const lungeX = -Math.sin(e.attackAnim * Math.PI) * 8;
-  ctx.translate(cx + lungeX, cy + flyLift + bob);
+  const ex = cx + lungeX;
+  const ey = cy + flyLift + bob;
 
   const phasing = Boolean(e.phaseLeft && e.phaseLeft > 0);
   if (phasing) {
@@ -1324,11 +1510,12 @@ function drawEnemy(
     const drawW = Math.round(drawSize / stretchY);
     const drawH = Math.round(drawSize * stretchY);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sprite, Math.round(-drawW / 2), Math.round(r * 0.52 - drawH), drawW, drawH);
+    ctx.drawImage(sprite, Math.round(ex - drawW / 2), Math.round(ey + r * 0.52 - drawH), drawW, drawH);
+    ctx.imageSmoothingEnabled = true;
   } else {
     ctx.fillStyle = e.hitFlash > 0.2 ? '#FFFFFF' : def.color;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+    ctx.arc(ex, ey, r * 0.68, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1337,7 +1524,7 @@ function drawEnemy(
     ctx.strokeStyle = 'rgba(253,224,71,0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, -r * 0.2, r * 0.95, 0, Math.PI * 2);
+    ctx.arc(ex, ey - r * 0.2, r * 0.95, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -1346,34 +1533,34 @@ function drawEnemy(
     ctx.strokeStyle = e.shieldElement ? ELEMENT_META[e.shieldElement].color : '#FBBF24';
     ctx.lineWidth = def.isBoss ? 3.5 : 2.6;
     ctx.beginPath();
-    ctx.arc(-r * 0.12, -r * 0.12, r * 0.85, Math.PI * 0.62, Math.PI * 1.38);
+    ctx.arc(ex - r * 0.12, ey - r * 0.12, r * 0.85, Math.PI * 0.62, Math.PI * 1.38);
     ctx.stroke();
   }
 
-  ctx.globalAlpha = 1;
+  if (phasing) ctx.globalAlpha = 1;
 
   // Ice block overlay when Frozen
   if (e.frozenLeft > 0) {
     ctx.fillStyle = 'rgba(103,232,249,0.42)';
     ctx.strokeStyle = '#CFFAFE';
     ctx.lineWidth = 2;
-    roundRect(ctx, -r * 0.85, -r * 0.85, r * 1.7, r * 1.7, 6);
+    roundRect(ctx, ex - r * 0.85, ey - r * 0.85, r * 1.7, r * 1.7, 6);
     ctx.fill();
     ctx.stroke();
   }
 
-  // Superconduct broken-DEF indicator (cracked blue ring)
+  // Superconduct broken-DEF indicator (3 segmented arcs — no setLineDash)
   if (e.superconductLeft > 0) {
     ctx.strokeStyle = '#93C5FD';
     ctx.lineWidth = 2;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const scRad = r * 0.92;
+    for (let s = 0; s < 3; s++) {
+      const a0 = s * 2.0944;
+      ctx.beginPath();
+      ctx.arc(ex, ey, scRad, a0, a0 + 1.35);
+      ctx.stroke();
+    }
   }
-
-  ctx.restore();
 
   // HP bar & independent Shield bar beneath it
   const barW = def.isBoss ? 72 : Math.max(32, Math.min(48, r * 2.0));
@@ -1403,16 +1590,13 @@ function drawEnemy(
     ctx.strokeStyle = em.color;
     ctx.lineWidth = 1.3;
     ctx.stroke();
-    ctx.fillStyle = em.text;
-    ctx.font = '700 7px "Noto Sans SC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(em.short, barX - 8, barY + 2.5);
+    drawCachedText(ctx, em.short, barX - 8, barY + 2.5, em.text, 7, true, 'center', 'middle', false);
   }
 
   // Sky-blue flying badge beside HP bar so airborne unblocked units are immediately distinct
+  let rightPipOffset = 7;
   if (isFlying) {
-    const bx = barX + barW + 7;
+    const bx = barX + barW + rightPipOffset;
     const by = barY + 2;
     ctx.fillStyle = '#0C2438';
     ctx.beginPath();
@@ -1421,28 +1605,40 @@ function drawEnemy(
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#BAE6FD';
-    ctx.font = '700 7px "Noto Sans SC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('空', bx, by + 0.5);
+    drawCachedText(ctx, '空', bx, by + 0.5, '#BAE6FD', 7, true, 'center', 'middle', false);
+    rightPipOffset += 12.5;
+  }
+
+  // Compact elite affix pips beside HP bar
+  if (e.affixes.length > 0) {
+    for (let a = 0; a < e.affixes.length; a++) {
+      const af = ELITE_AFFIX_BY_ID[e.affixes[a]];
+      const px = barX + barW + rightPipOffset + a * 12.5;
+      const py = barY + 2;
+      ctx.fillStyle = '#0B1120';
+      ctx.beginPath();
+      ctx.arc(px, py, 5.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = af.color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      drawCachedText(ctx, af.short, px, py + 0.5, af.color, 7, true, 'center', 'middle', false);
+    }
   }
 
   // Active elemental aura badges above HP bar (text + colored emblem for non-hue-only readability)
   if (e.auras.length > 0) {
     const startX = cx - ((e.auras.length - 1) * 18) / 2;
     const ay = barY - 11;
-    e.auras.forEach((aura, idx) => {
+    for (let idx = 0; idx < e.auras.length; idx++) {
+      const aura = e.auras[idx];
       drawAuraBadge(ctx, startX + idx * 18, ay, aura.element, aura.remaining / aura.duration);
-    });
+    }
   }
-
-  ctx.restore();
 }
 
 function drawAuraBadge(ctx: CanvasRenderingContext2D, x: number, y: number, el: AuraElement, ratio: number) {
   const meta = ELEMENT_META[el];
-  ctx.save();
   ctx.fillStyle = 'rgba(15,23,42,0.92)';
   ctx.beginPath();
   ctx.arc(x, y, 8.5, 0, Math.PI * 2);
@@ -1454,12 +1650,7 @@ function drawAuraBadge(ctx: CanvasRenderingContext2D, x: number, y: number, el: 
   ctx.arc(x, y, 8.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.05, ratio));
   ctx.stroke();
 
-  ctx.fillStyle = meta.text;
-  ctx.font = `700 9px "Noto Sans SC", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(meta.short, x, y + 0.5);
-  ctx.restore();
+  drawCachedText(ctx, meta.short, x, y + 0.5, meta.text, 9, true, 'center', 'middle', false);
 }
 
 function drawParticle(
@@ -1470,116 +1661,126 @@ function drawParticle(
 ) {
   const t = 1 - Math.max(0, pt.life) / pt.maxLife;
   const sz = pt.sizeEnd !== undefined ? pt.size + (pt.sizeEnd - pt.size) * t : pt.size;
-  const fade = pt.shape === 'mist' || pt.shape === 'smoke' ? Math.pow(pt.alpha, 1.35) * 0.72 : pt.alpha;
+  const isSoft = pt.shape === 'mist' || pt.shape === 'smoke';
+  const fade = isSoft ? pt.alpha * pt.alpha * 0.72 : pt.alpha;
   if (fade <= 0.01 || sz <= 0.4) return;
 
-  ctx.save();
-  if (pt.additive) ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = fade;
 
   switch (pt.shape) {
     case 'smoke':
     case 'mist': {
-      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(sz) || sz <= 0.5) break;
       const glow = getGlowCanvas(pt.color);
-      if (!glow) break;
-      ctx.drawImage(glow, px - sz, py - sz, sz * 2, sz * 2);
-      break;
+      if (glow) {
+        ctx.drawImage(glow, px - sz, py - sz, sz * 2, sz * 2);
+      }
+      return;
     }
     case 'spark': {
-      const ang = Math.atan2(pt.vy, pt.vx);
-      ctx.translate(px, py);
-      ctx.rotate(ang);
+      const spd = Math.sqrt(pt.vx * pt.vx + pt.vy * pt.vy) || 1;
+      const ca = pt.vx / spd;
+      const sa = pt.vy / spd;
       const len = sz * 1.45;
       const w = Math.max(1.1, sz * 0.22);
       ctx.fillStyle = pt.color;
       ctx.beginPath();
-      ctx.moveTo(len, 0);
-      ctx.lineTo(-len * 0.25, -w);
-      ctx.lineTo(-len * 0.9, 0);
-      ctx.lineTo(-len * 0.25, w);
+      ctx.moveTo(px + len * ca, py + len * sa);
+      ctx.lineTo(px - len * 0.25 * ca + w * sa, py - len * 0.25 * sa - w * ca);
+      ctx.lineTo(px - len * 0.9 * ca, py - len * 0.9 * sa);
+      ctx.lineTo(px - len * 0.25 * ca - w * sa, py - len * 0.25 * sa + w * ca);
       ctx.closePath();
       ctx.fill();
-      break;
+      return;
     }
     case 'shard': {
-      ctx.translate(px, py);
-      ctx.rotate(pt.rotation ?? 0);
+      const rot = pt.rotation ?? 0;
+      const ca = Math.cos(rot);
+      const sa = Math.sin(rot);
+      const s95 = sz * 0.95;
+      const s36 = sz * 0.36;
+      const s75 = sz * 0.75;
+      const s10 = sz * 0.1;
+      const s34 = sz * 0.34;
       ctx.fillStyle = pt.color;
       ctx.beginPath();
-      ctx.moveTo(sz * 0.95, 0);
-      ctx.lineTo(0, -sz * 0.36);
-      ctx.lineTo(-sz * 0.75, 0);
-      ctx.lineTo(-sz * 0.1, sz * 0.34);
+      ctx.moveTo(px + s95 * ca, py + s95 * sa);
+      ctx.lineTo(px + s36 * sa, py - s36 * ca);
+      ctx.lineTo(px - s75 * ca, py - s75 * sa);
+      ctx.lineTo(px - s10 * ca - s34 * sa, py - s10 * sa + s34 * ca);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
-      break;
+      return;
     }
     case 'crystal': {
-      ctx.translate(px, py);
-      ctx.rotate(pt.rotation ?? 0);
+      const rot = pt.rotation ?? 0;
+      const ca = Math.cos(rot);
+      const sa = Math.sin(rot);
+      const s82 = sz * 0.82;
+      const s52 = sz * 0.52;
+      const s44 = sz * 0.44;
+      const s48 = sz * 0.48;
+      const s26 = sz * 0.26;
       ctx.fillStyle = pt.color;
       ctx.beginPath();
-      ctx.moveTo(0, -sz * 0.82);
-      ctx.lineTo(sz * 0.52, -sz * 0.26);
-      ctx.lineTo(sz * 0.44, sz * 0.48);
-      ctx.lineTo(0, sz * 0.82);
-      ctx.lineTo(-sz * 0.44, sz * 0.48);
-      ctx.lineTo(-sz * 0.52, -sz * 0.26);
+      ctx.moveTo(px + s82 * sa, py - s82 * ca);
+      ctx.lineTo(px + s52 * ca + s26 * sa, py + s52 * sa - s26 * ca);
+      ctx.lineTo(px + s44 * ca - s48 * sa, py + s44 * sa + s48 * ca);
+      ctx.lineTo(px - s82 * sa, py + s82 * ca);
+      ctx.lineTo(px - s44 * ca - s48 * sa, py - s44 * sa + s48 * ca);
+      ctx.lineTo(px - s52 * ca + s26 * sa, py - s52 * sa - s26 * ca);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
-      // Inner gleam facet
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
-      ctx.beginPath();
-      ctx.moveTo(0, -sz * 0.58);
-      ctx.lineTo(sz * 0.26, -sz * 0.12);
-      ctx.lineTo(0, sz * 0.18);
-      ctx.lineTo(-sz * 0.26, -sz * 0.12);
-      ctx.closePath();
-      ctx.fill();
-      break;
+      return;
     }
     case 'bolt': {
-      ctx.translate(px, py);
-      ctx.rotate(pt.rotation ?? 0);
+      const rot = pt.rotation ?? 0;
+      const ca = Math.cos(rot);
+      const sa = Math.sin(rot);
+      const x0 = -sz * 0.75;
+      const x1 = -sz * 0.22;
+      const y1 = -sz * 0.34;
+      const x2 = sz * 0.18;
+      const y2 = sz * 0.32;
+      const x3 = sz * 0.78;
+      const y3 = -sz * 0.08;
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = Math.max(1.4, sz * 0.16);
       ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(-sz * 0.75, 0);
-      ctx.lineTo(-sz * 0.22, -sz * 0.34);
-      ctx.lineTo(sz * 0.18, sz * 0.32);
-      ctx.lineTo(sz * 0.78, -sz * 0.08);
+      ctx.moveTo(px + x0 * ca, py + x0 * sa);
+      ctx.lineTo(px + x1 * ca - y1 * sa, py + x1 * sa + y1 * ca);
+      ctx.lineTo(px + x2 * ca - y2 * sa, py + x2 * sa + y2 * ca);
+      ctx.lineTo(px + x3 * ca - y3 * sa, py + x3 * sa + y3 * ca);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = Math.max(0.7, sz * 0.07);
-      ctx.stroke();
-      break;
+      return;
     }
     case 'leaf': {
-      ctx.translate(px, py);
-      ctx.rotate(pt.rotation ?? 0);
+      const rot = pt.rotation ?? 0;
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = Math.max(1.8, sz * 0.24);
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(0, 0, sz * 0.72, -0.75, 1.15);
+      ctx.arc(px, py, sz * 0.72, rot - 0.75, rot + 1.15);
       ctx.stroke();
-      break;
+      return;
     }
     case 'diamond': {
-      ctx.translate(px, py);
-      ctx.rotate(pt.rotation ?? Math.PI / 4);
+      const rot = pt.rotation ?? 0.7854;
+      const h = sz * 0.707;
+      const ca = Math.cos(rot) * h;
+      const sa = Math.sin(rot) * h;
       ctx.fillStyle = pt.color;
-      ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
-      break;
+      ctx.beginPath();
+      ctx.moveTo(px + ca, py + sa);
+      ctx.lineTo(px - sa, py + ca);
+      ctx.lineTo(px - ca, py - sa);
+      ctx.lineTo(px + sa, py - ca);
+      ctx.closePath();
+      ctx.fill();
+      return;
     }
     default: {
       ctx.fillStyle = pt.color;
@@ -1592,11 +1793,9 @@ function drawParticle(
         ctx.arc(px, py, sz * 0.3, 0, Math.PI * 2);
         ctx.fill();
       }
-      break;
+      return;
     }
   }
-
-  ctx.restore();
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

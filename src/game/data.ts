@@ -1,7 +1,11 @@
 import {
   ActiveSynergySummary,
+  DailyBountyState,
+  DailyBountyTaskDef,
   ElementMeta,
   ElementType,
+  EliteAffixDef,
+  EliteAffixId,
   EndlessBuffDef,
   EndlessCareerStats,
   EnemyArchetype,
@@ -13,12 +17,24 @@ import {
   ResonanceDef,
   StageDef,
   TacticalBondDef,
+  TempDropBuffDef,
+  TempDropBuffId,
   TileFeatureType,
   WaveDef,
 } from './types';
 
 export const GRID_ROWS = 6;
 export const GRID_COLS = 8;
+
+/**
+ * Returns 6 lanes on desktop/web viewports and 5 lanes on mobile or compact heights
+ * so tiles stay large and tappable without crowding.
+ */
+export function detectPreferredGridRows(viewportW?: number, viewportH?: number): number {
+  const w = viewportW ?? (typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const h = viewportH ?? (typeof window !== 'undefined' ? window.innerHeight : 720);
+  return w < 920 || h <= 520 ? 5 : GRID_ROWS;
+}
 export const MAX_DP = 150;
 export const BASE_DP_REGEN = 1.0; // per second
 export const RETREAT_REFUND_RATIO = 0.5;
@@ -2723,7 +2739,12 @@ export function getShardTrainCost(currentLevel: number): number {
 }
 
 /** Tiles covered by an operator placed at (row, col) */
-export function getOperatorRangeTiles(def: OperatorDef, row: number, col: number): Array<{ row: number; col: number }> {
+export function getOperatorRangeTiles(
+  def: OperatorDef,
+  row: number,
+  col: number,
+  maxRows = GRID_ROWS
+): Array<{ row: number; col: number }> {
   const tiles: Array<{ row: number; col: number }> = [];
   if (def.rangeType === 'front1') {
     tiles.push({ row, col });
@@ -2741,7 +2762,7 @@ export function getOperatorRangeTiles(def: OperatorDef, row: number, col: number
       tiles.push({ row, col: c });
     }
   } else if (def.rangeType === 'around1') {
-    for (let r = Math.max(0, row - 1); r <= Math.min(GRID_ROWS - 1, row + 1); r++) {
+    for (let r = Math.max(0, row - 1); r <= Math.min(maxRows - 1, row + 1); r++) {
       for (let c = Math.max(0, col - 1); c <= Math.min(GRID_COLS - 1, col + 1); c++) {
         tiles.push({ row: r, col: c });
       }
@@ -2974,7 +2995,8 @@ export function rollEndlessBuffChoices(waveCleared: number): EndlessBuffDef[] {
 
 export function generateEndlessWave(waveNumber: number): WaveDef {
   const isBossWave = waveNumber % 5 === 0;
-  const baseInterval = Math.max(0.75, 1.85 - waveNumber * 0.075);
+  const tier = Math.floor((waveNumber - 1) / 5);
+  const baseInterval = Math.max(0.54, 1.85 - waveNumber * 0.075);
   const entries: WaveDef['entries'] = [];
 
   if (waveNumber === 1) {
@@ -2983,137 +3005,140 @@ export function generateEndlessWave(waveNumber: number): WaveDef {
     entries.push({ enemyId: 'grunt', count: 5, interval: 1.6 });
     entries.push({ enemyId: 'runner', count: 3, interval: 1.5 });
   } else {
-    const gruntCount = 4 + Math.min(10, Math.floor(waveNumber * 0.75));
+    // Gradually replace weak fodder with higher-tier units after wave 10 to raise lethality without entity bloat
+    const gruntRaw = 4 + Math.floor(waveNumber * 0.7) - Math.max(0, waveNumber - 10) * 0.55;
+    const gruntCount = Math.max(2, Math.min(12, Math.round(gruntRaw)));
     entries.push({ enemyId: 'grunt', count: gruntCount, interval: baseInterval });
 
-    const runnerCount = 2 + Math.min(8, Math.floor(waveNumber * 0.55));
-    entries.push({ enemyId: 'runner', count: runnerCount, interval: Math.max(0.72, baseInterval * 0.92) });
+    const runnerRaw = 2 + Math.floor(waveNumber * 0.5) - Math.max(0, waveNumber - 16) * 0.25;
+    const runnerCount = Math.max(2, Math.min(10, Math.round(runnerRaw)));
+    entries.push({ enemyId: 'runner', count: runnerCount, interval: Math.max(0.5, baseInterval * 0.9) });
 
     if (waveNumber >= 3) {
       entries.push({
         enemyId: 'shielder',
-        count: 1 + Math.min(5, Math.floor((waveNumber - 1) / 2)),
-        interval: Math.max(1.15, baseInterval * 1.15),
+        count: 1 + Math.min(9, Math.floor((waveNumber - 1) / 2)),
+        interval: Math.max(0.82, baseInterval * 1.1),
       });
     }
     if (waveNumber >= 3) {
       entries.push({
         enemyId: 'heavy',
-        count: 1 + Math.min(5, Math.floor((waveNumber - 1) / 2)),
-        interval: Math.max(1.25, baseInterval * 1.2),
+        count: 1 + Math.min(9, Math.floor((waveNumber - 1) / 2)),
+        interval: Math.max(0.88, baseInterval * 1.15),
       });
     }
     if (waveNumber >= 3) {
       entries.push({
         enemyId: 'sky_scout',
-        count: 2 + Math.min(5, Math.floor((waveNumber - 2) / 2)),
-        interval: 1.45,
+        count: 2 + Math.min(8, Math.floor((waveNumber - 2) / 2)),
+        interval: Math.max(0.9, 1.45 - tier * 0.1),
       });
     }
     if (waveNumber >= 4) {
       entries.push({
         enemyId: 'caster',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 2) / 2)),
-        interval: Math.max(1.3, baseInterval * 1.25),
+        count: 1 + Math.min(8, Math.floor((waveNumber - 2) / 2)),
+        interval: Math.max(0.9, baseInterval * 1.18),
       });
       entries.push({
         enemyId: 'splitter',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 3) / 2)),
-        interval: Math.max(1.4, baseInterval * 1.3),
+        count: 1 + Math.min(7, Math.floor((waveNumber - 3) / 2)),
+        interval: Math.max(0.98, baseInterval * 1.24),
       });
       entries.push({
         enemyId: 'pyro_imp',
-        count: 2 + Math.min(6, Math.floor((waveNumber - 3) / 2)),
-        interval: Math.max(1.1, baseInterval * 1.05),
+        count: 2 + Math.min(9, Math.floor((waveNumber - 3) / 2)),
+        interval: Math.max(0.8, baseInterval * 1.0),
       });
       entries.push({
         enemyId: 'frost_gargoyle',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 3) / 2)),
-        interval: 1.75,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 3) / 2)),
+        interval: Math.max(1.05, 1.75 - tier * 0.12),
       });
     }
     if (waveNumber >= 5) {
       entries.push({
         enemyId: 'healer',
-        count: Math.min(3, 1 + Math.floor((waveNumber - 5) / 4)),
-        interval: 2.0,
+        count: Math.min(6, 1 + Math.floor((waveNumber - 5) / 3)),
+        interval: Math.max(1.3, 2.0 - tier * 0.12),
         lane: 2,
       });
       entries.push({
         enemyId: 'bomber',
-        count: 2 + Math.min(5, Math.floor((waveNumber - 4) / 2)),
-        interval: Math.max(1.15, baseInterval * 1.1),
+        count: 2 + Math.min(8, Math.floor((waveNumber - 4) / 2)),
+        interval: Math.max(0.82, baseInterval * 1.05),
       });
       entries.push({
         enemyId: 'anemo_harpy',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 4) / 3)),
-        interval: 1.65,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 4) / 3)),
+        interval: Math.max(1.0, 1.65 - tier * 0.1),
       });
     }
     if (waveNumber >= 6) {
       entries.push({
         enemyId: 'breaker',
-        count: Math.min(4, 1 + Math.floor((waveNumber - 6) / 3)),
-        interval: 2.2,
+        count: Math.min(7, 1 + Math.floor((waveNumber - 6) / 3)),
+        interval: Math.max(1.3, 2.2 - tier * 0.14),
       });
       entries.push({
         enemyId: 'cryo_archer',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 5) / 3)),
-        interval: 1.9,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 5) / 3)),
+        interval: Math.max(1.15, 1.9 - tier * 0.12),
       });
       entries.push({
         enemyId: 'geo_sentinel',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 5) / 3)),
-        interval: 2.3,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 5) / 3)),
+        interval: Math.max(1.35, 2.3 - tier * 0.14),
       });
     }
     if (waveNumber >= 7) {
       entries.push({
         enemyId: 'wraith',
-        count: 1 + Math.min(4, Math.floor((waveNumber - 6) / 3)),
-        interval: 2.0,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 6) / 3)),
+        interval: Math.max(1.15, 2.0 - tier * 0.14),
       });
       entries.push({
         enemyId: 'hydro_siren',
-        count: 1 + Math.min(3, Math.floor((waveNumber - 6) / 4)),
-        interval: 2.4,
+        count: 1 + Math.min(6, Math.floor((waveNumber - 6) / 3)),
+        interval: Math.max(1.4, 2.4 - tier * 0.14),
       });
       entries.push({
         enemyId: 'pyro_drake',
-        count: 1 + Math.min(3, Math.floor((waveNumber - 6) / 3)),
-        interval: 2.2,
+        count: 1 + Math.min(7, Math.floor((waveNumber - 6) / 3)),
+        interval: Math.max(1.25, 2.2 - tier * 0.14),
       });
     }
     if (waveNumber >= 8) {
       entries.push({
         enemyId: 'storm_weaver',
-        count: 1 + Math.min(3, Math.floor((waveNumber - 7) / 4)),
-        interval: 2.5,
+        count: 1 + Math.min(6, Math.floor((waveNumber - 7) / 3)),
+        interval: Math.max(1.45, 2.5 - tier * 0.14),
       });
     }
     if (waveNumber >= 9) {
       entries.push({
         enemyId: 'glacier_colossus',
-        count: 1 + Math.min(3, Math.floor((waveNumber - 9) / 5)),
-        interval: 3.0,
+        count: 1 + Math.min(6, Math.floor((waveNumber - 9) / 3)),
+        interval: Math.max(1.75, 3.0 - tier * 0.18),
       });
     }
     if (waveNumber >= 11) {
       entries.push({
         enemyId: 'ember_knight',
-        count: 1 + Math.min(3, Math.floor((waveNumber - 11) / 5)),
-        interval: 3.1,
+        count: 1 + Math.min(6, Math.floor((waveNumber - 11) / 3)),
+        interval: Math.max(1.75, 3.1 - tier * 0.18),
       });
     }
     if (isBossWave) {
       const bossCycle = (waveNumber / 5 - 1) % 3;
       const bossId: EnemyArchetype =
         bossCycle === 0 ? 'boss_molten' : bossCycle === 1 ? 'boss_tempest' : 'boss_starforge';
-      const bossCount = waveNumber >= 20 ? 2 : 1;
+      const bossCount = waveNumber >= 25 ? 3 : waveNumber >= 15 ? 2 : 1;
       entries.unshift({
         enemyId: bossId,
         count: bossCount,
-        interval: 4.5,
+        interval: bossCount >= 3 ? 3.8 : 4.2,
         lane: 2,
       });
     }
@@ -3122,19 +3147,89 @@ export function generateEndlessWave(waveNumber: number): WaveDef {
   const bossCycle = Math.max(0, Math.floor(waveNumber / 5 - 1) % 3);
   const bossLabel =
     bossCycle === 0 ? '熔核巨像' : bossCycle === 1 ? '雷暴主宰' : '焚星主宰';
+  const hpMultLabel = (Math.pow(1.16, Math.max(0, waveNumber - 1)) * (1 + tier * 0.12)).toFixed(1);
+  const isTierSurge = waveNumber > 1 && (waveNumber - 1) % 5 === 0;
 
   return {
     waveNumber,
     prepDelay: waveNumber === 1 ? 3 : 6,
     isBossWave,
     label: isBossWave
-      ? `第 ${waveNumber} 波 · 首领${bossLabel}来袭`
-      : `无尽第 ${waveNumber} 波`,
+      ? `第 ${waveNumber} 波 · 首领${bossLabel}来袭（威胁 ×${hpMultLabel}）`
+      : isTierSurge
+      ? `无尽第 ${waveNumber} 波 · 裂隙异变 Lv.${tier + 1}（威胁 ×${hpMultLabel}）`
+      : `无尽第 ${waveNumber} 波（威胁 ×${hpMultLabel}）`,
     entries,
   };
 }
 
 export const ENDLESS_MILESTONES: MilestoneBadgeDef[] = [
+  {
+    id: 'ch1_first',
+    name: '防线初捷',
+    tier: 'bronze',
+    metric: 'stagesCleared',
+    target: 1,
+    desc: '在战役章节中首次通关任意关卡。',
+    titleReward: '新锐战术官',
+    crystalReward: 20,
+    accent: '#38BDF8',
+  },
+  {
+    id: 'ch1_boss',
+    name: '熔核克星',
+    tier: 'silver',
+    metric: 'ch1Clear',
+    target: 1,
+    desc: '击败第一章终局首领，通关「1-5 熔核巨像」。',
+    titleReward: '前哨破壁者',
+    crystalReward: 45,
+    accent: '#FB923C',
+  },
+  {
+    id: 'ch2_boss',
+    name: '雷暴平息',
+    tier: 'gold',
+    metric: 'ch2Clear',
+    target: 1,
+    desc: '击败第二章终局首领，通关「2-5 雷暴主宰」。',
+    titleReward: '极寒镇守使',
+    crystalReward: 80,
+    accent: '#60A5FA',
+  },
+  {
+    id: 'ch3_boss',
+    name: '焚星终结',
+    tier: 'mythic',
+    metric: 'ch3Clear',
+    target: 1,
+    desc: '击败第三章终局首领，通关「3-5 焚星主宰」。',
+    titleReward: '星陨终结者',
+    crystalReward: 150,
+    accent: '#F43F5E',
+  },
+  {
+    id: 'stars_30',
+    name: '全境精锐',
+    tier: 'gold',
+    metric: 'totalStars',
+    target: 30,
+    desc: '在战役章节关卡中累计获得 30 颗星评价。',
+    titleReward: '星辉指挥官',
+    crystalReward: 100,
+    accent: '#FBBF24',
+  },
+  {
+    id: 'stars_45',
+    name: '完美防线',
+    tier: 'mythic',
+    metric: 'totalStars',
+    target: 45,
+    desc: '达成全战役 15 关满星（45 颗星）评价。',
+    titleReward: '传奇大元帅',
+    crystalReward: 260,
+    accent: '#E879F9',
+  },
   {
     id: 'first_rift',
     name: '初临裂隙',
@@ -3185,7 +3280,7 @@ export const ENDLESS_MILESTONES: MilestoneBadgeDef[] = [
     tier: 'silver',
     metric: 'totalReactions',
     target: 100,
-    desc: '无尽模式累计触发 100 次元素反应。',
+    desc: '战斗累计触发 100 次元素反应（章节与无尽通用）。',
     titleReward: '催化学者',
     crystalReward: 60,
     accent: '#60A5FA',
@@ -3196,7 +3291,7 @@ export const ENDLESS_MILESTONES: MilestoneBadgeDef[] = [
     tier: 'gold',
     metric: 'totalReactions',
     target: 500,
-    desc: '无尽模式累计触发 500 次元素反应。',
+    desc: '战斗累计触发 500 次元素反应（章节与无尽通用）。',
     titleReward: '元素编织者',
     crystalReward: 180,
     accent: '#E879F9',
@@ -3207,7 +3302,7 @@ export const ENDLESS_MILESTONES: MilestoneBadgeDef[] = [
     tier: 'silver',
     metric: 'totalShieldsBroken',
     target: 50,
-    desc: '无尽模式累计击破 50 面敌方护盾。',
+    desc: '战斗累计击破 50 面敌方护盾（章节与无尽通用）。',
     titleReward: '破壁先锋',
     crystalReward: 80,
     accent: '#34D399',
@@ -3225,7 +3320,11 @@ export const ENDLESS_MILESTONES: MilestoneBadgeDef[] = [
   },
 ];
 
-export function getMilestoneProgress(badge: MilestoneBadgeDef, stats: EndlessCareerStats): number {
+export function getMilestoneProgress(
+  badge: MilestoneBadgeDef,
+  stats: EndlessCareerStats,
+  stageStars: Record<string, number> = {}
+): number {
   switch (badge.metric) {
     case 'runs':
       return stats.totalRuns;
@@ -3237,16 +3336,27 @@ export function getMilestoneProgress(badge: MilestoneBadgeDef, stats: EndlessCar
       return stats.totalReactions;
     case 'totalShieldsBroken':
       return stats.totalShieldsBroken;
+    case 'stagesCleared':
+      return Object.values(stageStars).filter((s) => s >= 1).length;
+    case 'ch1Clear':
+      return (stageStars['1-5'] ?? 0) >= 1 ? 1 : 0;
+    case 'ch2Clear':
+      return (stageStars['2-5'] ?? 0) >= 1 ? 1 : 0;
+    case 'ch3Clear':
+      return (stageStars['3-5'] ?? 0) >= 1 ? 1 : 0;
+    case 'totalStars':
+      return Object.values(stageStars).reduce((sum, s) => sum + Math.max(0, Math.min(3, s)), 0);
   }
 }
 
 export function evaluateNewMilestones(
   stats: EndlessCareerStats,
-  alreadyUnlocked: string[]
+  alreadyUnlocked: string[],
+  stageStars: Record<string, number> = {}
 ): MilestoneBadgeDef[] {
   const unlockedSet = new Set(alreadyUnlocked);
   return ENDLESS_MILESTONES.filter(
-    (b) => !unlockedSet.has(b.id) && getMilestoneProgress(b, stats) >= b.target
+    (b) => !unlockedSet.has(b.id) && getMilestoneProgress(b, stats, stageStars) >= b.target
   );
 }
 
@@ -3472,5 +3582,299 @@ export function getNewSynergiesIfDeployed(
   return names;
 }
 
+// ---------- Daily Tactical Bounties ----------
 
+export function getLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export const DAILY_BOUNTY_POOL: DailyBountyTaskDef[] = [
+  {
+    id: 'bounty_vaporize',
+    title: '蒸腾清算',
+    desc: '以蒸发反应或其溅射击杀敌军',
+    reactionId: 'vaporize',
+    target: 6,
+    crystalReward: 35,
+    rareMaterialReward: 1,
+    goldReward: 220,
+    accent: '#FB923C',
+  },
+  {
+    id: 'bounty_melt',
+    title: '融霜破阵',
+    desc: '以融化反应一击终结敌军',
+    reactionId: 'melt',
+    target: 5,
+    crystalReward: 40,
+    rareMaterialReward: 1,
+    goldReward: 240,
+    accent: '#F87171',
+  },
+  {
+    id: 'bounty_overload',
+    title: '过载震爆',
+    desc: '以超载爆炸击杀敌军',
+    reactionId: 'overload',
+    target: 6,
+    crystalReward: 40,
+    rareMaterialReward: 2,
+    goldReward: 250,
+    accent: '#F472B6',
+  },
+  {
+    id: 'bounty_electro_charged',
+    title: '感电连锁',
+    desc: '以感电或其链式电弧击杀敌军',
+    reactionId: 'electro_charged',
+    target: 6,
+    crystalReward: 35,
+    rareMaterialReward: 1,
+    goldReward: 220,
+    accent: '#C084FC',
+  },
+  {
+    id: 'bounty_superconduct',
+    title: '超导裂甲',
+    desc: '以超导冲击击杀敌军',
+    reactionId: 'superconduct',
+    target: 5,
+    crystalReward: 35,
+    rareMaterialReward: 1,
+    goldReward: 220,
+    accent: '#93C5FD',
+  },
+  {
+    id: 'bounty_swirl',
+    title: '风卷残云',
+    desc: '以扩散风压击杀敌军',
+    reactionId: 'swirl',
+    target: 5,
+    crystalReward: 40,
+    rareMaterialReward: 2,
+    goldReward: 240,
+    accent: '#5EEAD4',
+  },
+  {
+    id: 'bounty_frozen',
+    title: '冰封绝杀',
+    desc: '以冻结触发击杀敌军',
+    reactionId: 'frozen',
+    target: 4,
+    crystalReward: 45,
+    rareMaterialReward: 2,
+    goldReward: 260,
+    accent: '#67E8F9',
+  },
+];
+
+export const DAILY_BOUNTY_CAPSTONE: DailyBountyTaskDef = {
+  id: 'bounty_any_mastery',
+  title: '元素联携大师',
+  desc: '以任意元素反应累计击杀敌军',
+  reactionId: 'any',
+  target: 15,
+  crystalReward: 50,
+  rareMaterialReward: 2,
+  goldReward: 320,
+  accent: '#FBBF24',
+};
+
+const ALL_DAILY_BOUNTIES: DailyBountyTaskDef[] = [
+  ...DAILY_BOUNTY_POOL,
+  DAILY_BOUNTY_CAPSTONE,
+];
+
+export const DAILY_BOUNTY_BY_ID: Record<string, DailyBountyTaskDef> = ALL_DAILY_BOUNTIES.reduce(
+  (acc, b) => {
+    acc[b.id] = b;
+    return acc;
+  },
+  {} as Record<string, DailyBountyTaskDef>
+);
+
+export function getDailyBountyById(id: string): DailyBountyTaskDef | undefined {
+  return DAILY_BOUNTY_BY_ID[id];
+}
+
+function hashDateKey(dateKey: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < dateKey.length; i++) {
+    h ^= dateKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function getDailyBountyDefsForDate(dateKey: string = getLocalDateKey()): DailyBountyTaskDef[] {
+  const seed = hashDateKey(dateKey);
+  const len = DAILY_BOUNTY_POOL.length;
+  const idxA = seed % len;
+  const step = 1 + ((seed >>> 5) % (len - 1));
+  const idxB = (idxA + step) % len;
+  return [DAILY_BOUNTY_POOL[idxA], DAILY_BOUNTY_POOL[idxB], DAILY_BOUNTY_CAPSTONE];
+}
+
+export function createDailyBountyState(dateKey: string = getLocalDateKey()): DailyBountyState {
+  return {
+    dateKey,
+    tasks: getDailyBountyDefsForDate(dateKey).map((def) => ({
+      id: def.id,
+      progress: 0,
+      claimed: false,
+    })),
+  };
+}
+
+export const ELITE_AFFIXES: EliteAffixDef[] = [
+  {
+    id: 'shield_overload',
+    name: '护盾过载',
+    short: '盾',
+    desc: '护盾+100%（无护盾则获70%生命元素盾），每6秒回复25%最大护盾',
+    color: '#FBBF24',
+    bg: 'rgba(251, 191, 36, 0.22)',
+  },
+  {
+    id: 'elemental_resist',
+    name: '元素抗性',
+    short: '抗',
+    desc: '法抗+45，常规元素伤害-25%（触发元素反应不受削弱）',
+    color: '#C084FC',
+    bg: 'rgba(192, 132, 252, 0.22)',
+  },
+  {
+    id: 'split_frenzy',
+    name: '分裂狂暴',
+    short: '裂',
+    desc: '移速攻速+28%，半血狂暴再+20%移速，阵亡分裂2只裂隙史莱姆',
+    color: '#FB7185',
+    bg: 'rgba(251, 113, 133, 0.22)',
+  },
+  {
+    id: 'swift_vanguard',
+    name: '疾风突袭',
+    short: '疾',
+    desc: '常驻移速+38%，周期性触发疾风加速突进防线',
+    color: '#34D399',
+    bg: 'rgba(52, 211, 153, 0.22)',
+  },
+  {
+    id: 'vampiric_armor',
+    name: '曜岩重甲',
+    short: '甲',
+    desc: '物防+180，最大生命+35%，需破甲或元素反应强攻',
+    color: '#60A5FA',
+    bg: 'rgba(96, 165, 250, 0.22)',
+  },
+];
+
+export const ELITE_AFFIX_BY_ID: Record<EliteAffixId, EliteAffixDef> = ELITE_AFFIXES.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<EliteAffixId, EliteAffixDef>
+);
+
+export const TEMP_DROP_BUFFS: TempDropBuffDef[] = [
+  {
+    id: 'overdrive',
+    name: '狂热增幅',
+    shortLabel: '攻速+35%',
+    desc: '全场干员攻速提升35%，持续10秒',
+    durationSec: 10,
+    color: '#34D399',
+  },
+  {
+    id: 'arcane_surge',
+    name: '元素激涌',
+    shortLabel: '攻击+30%',
+    desc: '全场干员攻击力提升30%，持续10秒',
+    durationSec: 10,
+    color: '#F97316',
+  },
+  {
+    id: 'dp_flux',
+    name: '魔力涌流',
+    shortLabel: '+18费·回费+1.5/s',
+    desc: '立刻获得18部署费用，并在8秒内回费速度+1.5/s',
+    durationSec: 8,
+    color: '#FBBF24',
+  },
+  {
+    id: 'aegis_pulse',
+    name: '圣盾脉冲',
+    shortLabel: '回血35%+护盾·-2sCD',
+    desc: '立即为全体干员恢复35%生命、赋予25%护盾并缩减2秒技能冷却',
+    durationSec: 0,
+    color: '#38BDF8',
+  },
+];
+
+export const TEMP_DROP_BUFF_BY_ID: Record<TempDropBuffId, TempDropBuffDef> = TEMP_DROP_BUFFS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<TempDropBuffId, TempDropBuffDef>
+);
+
+/**
+ * Roll random elite affixes into `out` (in-place to stay pool-friendly).
+ */
+export function rollEliteAffixes(
+  out: EliteAffixId[],
+  waveNumber: number,
+  isEliteArchetype: boolean,
+  isBoss: boolean,
+  forceOne = false
+): void {
+  out.length = 0;
+  let count = 0;
+  if (isBoss) {
+    if (waveNumber >= 15) count = 3;
+    else if (waveNumber >= 10) count = 2;
+    else if (waveNumber >= 5) count = 1;
+    else if (forceOne) count = 1;
+  } else if (isEliteArchetype) {
+    if (waveNumber >= 18) {
+      count = Math.random() < Math.min(0.65, 0.28 + (waveNumber - 17) * 0.06) ? 3 : 2;
+    } else if (waveNumber >= 12) {
+      count = 2;
+    } else if (waveNumber >= 6) {
+      count = Math.random() < Math.min(0.85, 0.3 + (waveNumber - 5) * 0.09) ? 2 : 1;
+    } else if (waveNumber >= 2 || forceOne) {
+      count = 1;
+    }
+  } else if (waveNumber >= 2) {
+    const chance = Math.min(0.82, 0.16 + waveNumber * 0.042);
+    if (forceOne || Math.random() < chance) {
+      count = 1;
+      if (waveNumber >= 7 && Math.random() < Math.min(0.6, 0.15 + (waveNumber - 6) * 0.045)) {
+        count = 2;
+        if (waveNumber >= 20 && Math.random() < Math.min(0.35, (waveNumber - 19) * 0.04)) {
+          count = 3;
+        }
+      }
+    }
+  } else if (forceOne) {
+    count = 1;
+  }
+
+  if (count <= 0) return;
+
+  const total = ELITE_AFFIXES.length;
+  let attempts = 0;
+  while (out.length < count && attempts < 12) {
+    attempts++;
+    const pick = ELITE_AFFIXES[Math.floor(Math.random() * total)].id;
+    if (!out.includes(pick)) {
+      out.push(pick);
+    }
+  }
+}
 

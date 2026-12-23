@@ -278,6 +278,9 @@ export interface ActiveEnemy {
   phaseLeft?: number; // wraith unblocked stealth window
   phaseCooldown?: number;
   hasteLeft?: number; // anemo harpy wind speed buff
+  affixes: EliteAffixId[]; // pooled array: reuse via length = 0
+  affixTickTimer: number; // periodic trigger for shield_overload / swift_vanguard
+  frenzyTriggered: boolean; // split_frenzy half-HP rage flag
 }
 
 export interface Projectile {
@@ -417,6 +420,37 @@ export interface EndlessBuffModifiers {
   overloadShredMult: number;
 }
 
+export type EliteAffixId =
+  | 'shield_overload'
+  | 'elemental_resist'
+  | 'split_frenzy'
+  | 'swift_vanguard'
+  | 'vampiric_armor';
+
+export interface EliteAffixDef {
+  id: EliteAffixId;
+  name: string;
+  short: string;
+  desc: string;
+  color: string;
+  bg: string;
+}
+
+export type TempDropBuffId =
+  | 'overdrive'
+  | 'arcane_surge'
+  | 'dp_flux'
+  | 'aegis_pulse';
+
+export interface TempDropBuffDef {
+  id: TempDropBuffId;
+  name: string;
+  shortLabel: string;
+  desc: string;
+  durationSec: number; // 0 = instant
+  color: string;
+}
+
 export interface ResonanceDef {
   id: string;
   element: AuraElement;
@@ -475,6 +509,8 @@ export interface EndlessScoreEntry {
   kills: number;
   reactions: number;
   buffCount: number;
+  eliteKills?: number;
+  arcaneCrystals?: number;
   elapsedSeconds: number;
   dateIso: string;
 }
@@ -489,13 +525,25 @@ export interface EndlessCareerStats {
   totalReactions: number;
   totalShieldsBroken: number;
   totalBuffsPicked: number;
+  totalEliteKills?: number;
+  totalArcaneCrystals?: number;
 }
 
 export interface MilestoneBadgeDef {
   id: string;
   name: string;
   tier: MilestoneTier;
-  metric: 'runs' | 'bestWave' | 'bestScore' | 'totalReactions' | 'totalShieldsBroken';
+  metric:
+    | 'runs'
+    | 'bestWave'
+    | 'bestScore'
+    | 'totalReactions'
+    | 'totalShieldsBroken'
+    | 'stagesCleared'
+    | 'ch1Clear'
+    | 'ch2Clear'
+    | 'ch3Clear'
+    | 'totalStars';
   target: number;
   desc: string;
   titleReward: string;
@@ -518,6 +566,9 @@ export interface BattleSummary {
   waveReached?: number;
   score?: number;
   buffCount?: number;
+  eliteKills?: number;
+  arcaneCrystals?: number;
+  rareMaterialsBonus?: number;
   isNewRecord?: boolean;
   rank?: number;
   reactionsTriggered: number;
@@ -525,7 +576,34 @@ export interface BattleSummary {
   damageTotal: number;
   rewards: StageReward | null;
   reactionBreakdown: Partial<Record<ReactionId, number>>;
+  reactionKills?: Partial<Record<ReactionId, number>>;
   unlockedNext?: string;
+  committedReactions?: number;
+  committedShields?: number;
+  committedReactionKills?: Partial<Record<ReactionId, number>>;
+}
+
+export interface DailyBountyTaskDef {
+  id: string;
+  title: string;
+  desc: string;
+  reactionId: ReactionId | 'any';
+  target: number;
+  crystalReward: number;
+  rareMaterialReward: number;
+  goldReward: number;
+  accent: string;
+}
+
+export interface DailyBountyProgressItem {
+  id: string;
+  progress: number;
+  claimed: boolean;
+}
+
+export interface DailyBountyState {
+  dateKey: string;
+  tasks: DailyBountyProgressItem[];
 }
 
 export type BgmScene = 'menu' | 'battle' | 'boss';
@@ -554,6 +632,7 @@ export interface SaveProgress {
   unlockedAchievements: string[];
   endlessStats: EndlessCareerStats;
   endlessLeaderboard: EndlessScoreEntry[];
+  dailyBounties: DailyBountyState;
 }
 
 export interface HudSnapshot {
@@ -576,7 +655,12 @@ export interface HudSnapshot {
   elapsedSeconds: number;
   speed: 1 | 2;
   reactionsCount: number;
+  shieldsBroken: number;
   operatorCount: number;
+  eliteKills: number;
+  arcaneCrystals: number;
+  endlessThreatMult?: number;
+  activeTempBuffs: Array<{ id: TempDropBuffId; remaining: number; maxDuration: number }>;
   activeBuffs: Array<{ id: string; count: number }>;
   pendingBuffChoices: EndlessBuffDef[] | null;
   redeployCds: Record<string, number>;
@@ -649,6 +733,8 @@ export interface HudSnapshot {
     frozen: boolean;
     superconduct: boolean;
     bossPhase: 1 | 2;
+    affixes: EliteAffixId[];
+    frenzyTriggered: boolean;
   } | null;
   bossBar: {
     name: string;
@@ -709,5 +795,13 @@ export interface SerializedBattleState {
   endlessLaneCursor: number;
   uidCounter: number;
   wasPaused?: boolean;
+  committedReactions?: number;
+  committedShields?: number;
+  reactionKills?: Partial<Record<ReactionId, number>>;
+  committedReactionKills?: Partial<Record<ReactionId, number>>;
+  eliteKills?: number;
+  arcaneCrystalsEarned?: number;
+  tempBuffTimers?: Partial<Record<TempDropBuffId, number>>;
+  guaranteedEliteSpawned?: boolean;
 }
 

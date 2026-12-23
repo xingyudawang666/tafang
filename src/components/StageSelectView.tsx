@@ -17,6 +17,7 @@ import {
 import { isStageUnlocked } from '../game/storage';
 import { SaveProgress, StageDef } from '../game/types';
 import { EncyclopediaTab } from './EncyclopediaModal';
+import { DailyBountyPanel } from './DailyBountyPanel';
 
 interface StageSelectViewProps {
   save: SaveProgress;
@@ -26,6 +27,7 @@ interface StageSelectViewProps {
   onOpenLeaderboard: () => void;
   onOpenAudioSettings: () => void;
   onToggleMute: () => void;
+  onClaimBounty: (taskId: string) => void;
 }
 
 const THEME_ACCENTS: Record<StageDef['theme'], string> = {
@@ -81,6 +83,7 @@ export function StageSelectView({
   onOpenLeaderboard,
   onOpenAudioSettings,
   onToggleMute,
+  onClaimBounty,
 }: StageSelectViewProps) {
   const [chapter, setChapter] = useState<1 | 2 | 3>(() => {
     try {
@@ -157,6 +160,8 @@ export function StageSelectView({
           <span>经验 {save.xp}</span>
           <span className="text-slate-600">·</span>
           <span className="text-sky-300">晶石 {save.crystals}</span>
+          <span className="text-slate-600">·</span>
+          <span className="text-emerald-300">稀有 {save.rareMaterials}</span>
           {save.shards > 0 && (
             <>
               <span className="text-slate-600">·</span>
@@ -207,8 +212,27 @@ export function StageSelectView({
         </div>
       </header>
 
+      {/* Compact mobile resource strip (< lg) */}
+      <div className="relative z-10 lg:hidden flex items-center justify-center gap-3 px-3 py-1.5 border-b border-slate-800/80 bg-[#0d131c]/75 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap overflow-x-auto shrink-0">
+        <span>星 {totalStars}/{maxStars}</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-amber-300">金 {save.gold}</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-emerald-300">经 {save.xp}</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-sky-300">晶 {save.crystals}</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-emerald-300">稀 {save.rareMaterials}</span>
+        {save.shards > 0 && (
+          <>
+            <span className="text-slate-600">·</span>
+            <span className="text-purple-300">碎 {save.shards}</span>
+          </>
+        )}
+      </div>
+
       {/* Main Content */}
-      <main className="relative z-10 flex-1 flex flex-col justify-center [@media(max-height:500px)]:justify-start px-3 sm:px-6 py-3 sm:py-6 [@media(max-height:500px)]:py-2 overflow-y-auto tactical-scroll max-w-[1380px] w-full mx-auto">
+      <main className="relative z-10 flex-1 flex flex-col justify-start lg:justify-center px-3 sm:px-6 py-3 sm:py-6 [@media(max-height:500px)]:py-2 overflow-y-auto tactical-scroll max-w-[1380px] w-full mx-auto">
         {/* Chapter Key Art Banner with Tabs */}
         <section
           className="relative mb-3 sm:mb-5 [@media(max-height:500px)]:mb-2 rounded-xl border border-slate-700/80 overflow-hidden shrink-0"
@@ -286,8 +310,8 @@ export function StageSelectView({
           </div>
         </section>
 
-        {/* 5-Stage Horizontal Grid */}
-        <div className="grid grid-cols-1 min-[560px]:grid-cols-5 lg:grid-cols-5 gap-2 sm:gap-4 shrink-0">
+        {/* 5-Stage Responsive Grid (1-col portrait phone, 2-3-col tablet/landscape phone, 5-col desktop) */}
+        <div className="grid grid-cols-1 min-[520px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4 shrink-0">
           {visibleStages.map((stage) => {
             const globalIdx = ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
             const unlocked = isStageUnlocked(globalIdx, save.stageStars, allIds);
@@ -387,9 +411,19 @@ export function StageSelectView({
           })}
         </div>
 
+        {/* Daily Tactical Bounties Panel */}
+        <div className="mt-3 sm:mt-4 [@media(max-height:500px)]:mt-2 shrink-0">
+          <DailyBountyPanel
+            dailyBounties={save.dailyBounties}
+            rareMaterials={save.rareMaterials}
+            onClaim={onClaimBounty}
+            variant="stage"
+          />
+        </div>
+
         {/* Endless Mode Banner Card with Generated Key Art */}
         <section
-          className="relative mt-3 sm:mt-5 [@media(max-height:500px)]:mt-2 rounded-xl border border-purple-400/45 overflow-hidden shrink-0"
+          className="relative mt-3 sm:mt-4 [@media(max-height:500px)]:mt-2 rounded-xl border border-purple-400/45 overflow-hidden shrink-0"
           style={{
             background: 'linear-gradient(120deg, #1b122e 0%, #151428 55%, #2b1433 100%)',
           }}
