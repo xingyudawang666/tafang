@@ -95,18 +95,18 @@ export function AudioSettingsModal({ audio, bgmScene, onChange, onClose }: Audio
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 p-2.5 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5 sm:p-4 backdrop-blur-[2px]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="音频设置"
     >
       <div
-        className="w-full max-w-md max-h-[94dvh] overflow-y-auto tactical-scroll bg-[#101826] border border-slate-700/90 rounded-xl shadow-2xl text-slate-100"
+        className="w-full max-w-md max-h-[94dvh] overflow-y-auto tactical-scroll bg-[#111926] border border-slate-700/80 rounded-xl shadow-2xl text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3 [@media(max-height:500px)]:py-2 border-b border-slate-800 bg-[#0c131f]/90">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 [@media(max-height:500px)]:py-2 border-b border-slate-800 bg-[#0d141f]">
           <div className="flex items-center gap-2 min-w-0">
             <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
             <h2 className="text-sm sm:text-base font-bold tracking-tight truncate">音频设置</h2>

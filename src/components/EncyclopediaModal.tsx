@@ -128,6 +128,17 @@ export function EncyclopediaModal({
     setTab(initialTab);
   }, [initialTab]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
   const unlockedCount = save.unlockedAchievements.length;
   const filteredEnemies = ENEMY_ORDER.filter((id) => {
     const en = ENEMIES[id];
@@ -138,23 +149,27 @@ export function EncyclopediaModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-2 sm:p-4 [@media(max-height:500px)]:p-1.5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-2 sm:p-4 [@media(max-height:500px)]:p-1.5 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="战术资料与游戏档案"
+      onClick={onClose}
     >
       <GoldenCelebrationOverlay
         event={goldenEvent}
         onComplete={() => setGoldenEvent(null)}
       />
-      <div className="relative flex flex-col w-full max-w-5xl max-h-[92dvh] h-[90dvh] [@media(max-height:500px)]:h-[96dvh] [@media(max-height:500px)]:max-h-[96dvh] bg-[#131b26] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative flex flex-col w-full max-w-5xl max-h-[92dvh] h-[90dvh] [@media(max-height:500px)]:h-[96dvh] [@media(max-height:500px)]:max-h-[96dvh] bg-[#111926] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 sm:py-3 [@media(max-height:500px)]:py-1.5 border-b border-slate-700/70 bg-[#101720] shrink-0">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 sm:py-3 [@media(max-height:500px)]:py-1.5 border-b border-slate-800 bg-[#0d141f] shrink-0">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
             <h2 className="hidden sm:block [@media(max-height:500px)]:hidden text-base lg:text-lg font-bold text-slate-100 whitespace-nowrap shrink-0">
               档案与干员整备
             </h2>
-            <div className="flex items-center gap-1 p-1 bg-slate-800/80 rounded-lg overflow-x-auto tactical-scroll max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-[#0b1119] border border-slate-800 rounded-lg overflow-x-auto tactical-scroll max-w-full">
               <button
                 onClick={() => setTab('profile')}
                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${

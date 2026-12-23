@@ -1781,9 +1781,9 @@ export const BattleView = React.memo(function BattleView({
       </div>
 
       {/* Bottom Deployment Bar + Pinned Unified Skill Release Button */}
-      <footer className="relative z-20 flex items-center gap-1.5 sm:gap-2.5 px-2 sm:px-4 py-1.5 sm:py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2 border-t border-slate-800 bg-[#0d131c] shrink-0">
+      <footer className="relative z-20 flex items-center gap-1.5 sm:gap-2.5 px-2 sm:px-4 py-1.5 sm:py-2 [@media(max-height:500px)]:py-1 [@media(max-height:500px)]:px-2 border-t border-slate-800/90 bg-[#0d141f] shrink-0">
         {/* DP Counter Block */}
-        <div className="flex flex-col items-center justify-center min-w-[54px] sm:min-w-[74px] px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#16202e] border border-slate-700/80 shrink-0">
+        <div className="flex flex-col items-center justify-center min-w-[54px] sm:min-w-[74px] px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-[#141d2b] border border-slate-700/75 shrink-0">
           <span className="text-[9px] sm:text-[10px] text-slate-400 leading-none">部署费</span>
           <span className="text-lg sm:text-2xl [@media(max-height:500px)]:text-lg font-mono font-bold text-amber-400 tabular-nums leading-tight mt-0.5">
             {Math.floor(hud?.dp ?? stage.initialDp)}
@@ -1956,8 +1956,8 @@ export const BattleView = React.memo(function BattleView({
 
       {/* PAUSED Overlay */}
       {hud?.phase === 'PAUSED' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/68 p-2 sm:p-4">
-          <div className="w-full max-w-sm max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 [@media(max-height:500px)]:p-3.5 bg-[#131b26] border border-slate-700 rounded-xl shadow-2xl text-center space-y-3 sm:space-y-5">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-2 sm:p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 [@media(max-height:500px)]:p-3.5 bg-[#111926] border border-slate-700/85 rounded-xl shadow-2xl text-center space-y-3 sm:space-y-5">
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-100">已暂停</h2>
               <p className="text-xs text-slate-400 mt-1">
@@ -2016,12 +2016,12 @@ export const BattleView = React.memo(function BattleView({
       {/* Endless Buff Draft Modal (3-choose-1 after every cleared wave) */}
       {hud?.pendingBuffChoices && hud.phase === 'PLAYING' && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/76 p-2 sm:p-4"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/76 p-2 sm:p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-label="选择临时战场强化"
         >
-          <div className="w-full max-w-3xl max-h-[94dvh] overflow-y-auto tactical-scroll p-3.5 sm:p-6 bg-[#131b26] border border-purple-500/50 rounded-xl shadow-2xl space-y-3 sm:space-y-5">
+          <div className="w-full max-w-3xl max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 bg-[#111926] border border-purple-400/45 rounded-xl shadow-2xl space-y-4 sm:space-y-5">
             <div className="text-center">
               <div className="text-[11px] sm:text-xs font-mono text-amber-300 tabular-nums">
                 第 {hud.waveCurrent} 波已肃清 · 当前积分 {hud.score.toLocaleString()}
@@ -2082,8 +2082,8 @@ export const BattleView = React.memo(function BattleView({
 
       {/* VICTORY / DEFEAT / ENDLESS Summary Modal */}
       {hud?.summary && (hud.phase === 'VICTORY' || hud.phase === 'DEFEAT') && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2 sm:p-4">
-          <div className="settlement-pop-in w-full max-w-lg max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 bg-[#131b26] border border-amber-400/35 rounded-xl shadow-2xl space-y-3 sm:space-y-4">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/76 p-2 sm:p-4 backdrop-blur-[2px]">
+          <div className="settlement-pop-in w-full max-w-lg max-h-[94dvh] overflow-y-auto tactical-scroll p-4 sm:p-6 bg-[#111926] border border-amber-400/40 rounded-xl shadow-2xl space-y-3.5 sm:space-y-4">
             <div className="text-center">
               <h2
                 className={`text-2xl font-bold ${

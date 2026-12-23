@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trophy, X, Check, Trash2 } from 'lucide-react';
 import { EndlessScoreEntry } from '../game/types';
 
@@ -32,6 +32,17 @@ export function EndlessLeaderboardModal({
     setTimeout(() => setSavedNotice(false), 1500);
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
   const formatTime = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -39,14 +50,18 @@ export function EndlessLeaderboardModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="边境无尽裂隙积分排名"
+      onClick={onClose}
     >
-      <div className="flex flex-col w-full max-w-3xl max-h-[92dvh] [@media(max-height:500px)]:max-h-[95dvh] bg-[#131b26] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex flex-col w-full max-w-3xl max-h-[92dvh] [@media(max-height:500px)]:max-h-[95dvh] bg-[#111926] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-3.5 sm:px-5 py-2 sm:py-3.5 border-b border-slate-700/70 bg-[#101720] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 sm:py-3.5 border-b border-slate-800 bg-[#0d141f] shrink-0">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
             <h2 className="text-sm sm:text-lg font-bold text-slate-100 whitespace-nowrap">
@@ -187,7 +202,7 @@ export function EndlessLeaderboardModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-slate-800 bg-[#101720]">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-t border-slate-800 bg-[#0d141f] shrink-0">
           <button
             onClick={onClearBoard}
             disabled={entries.length === 0}

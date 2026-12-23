@@ -946,120 +946,132 @@ export default function App() {
             </button>
           </div>
 
-          <div className="relative z-10 min-h-full flex flex-col items-center justify-center py-14 sm:py-8 [@media(max-height:500px)]:py-3 mx-auto max-w-3xl">
-            <div className="flex items-center gap-2 mb-5 [@media(max-height:500px)]:mb-2">
-              {(['pyro', 'hydro', 'cryo', 'electro', 'anemo', 'geo'] as const).map((el) => (
-                <ElementGlyph key={el} element={el} size="md" />
-              ))}
-            </div>
+          <div className="relative z-10 min-h-full flex flex-col items-center py-12 sm:py-10 [@media(max-height:500px)]:py-3 mx-auto max-w-3xl">
+            <div className="my-auto w-full flex flex-col items-center">
+              <div className="flex items-center gap-2 mb-5 [@media(max-height:500px)]:mb-2">
+                {(['pyro', 'hydro', 'cryo', 'electro', 'anemo', 'geo'] as const).map((el) => (
+                  <ElementGlyph key={el} element={el} size="md" />
+                ))}
+              </div>
 
-            <h1
-              className="text-5xl sm:text-6xl [@media(max-height:500px)]:text-4xl font-extrabold tracking-tight text-slate-50 leading-none"
-              style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
-            >
-              元素防线
-            </h1>
-            <p className="text-sm sm:text-base [@media(max-height:500px)]:text-xs font-medium text-slate-400 tracking-widest mt-3 [@media(max-height:500px)]:mt-1.5">
-              Element Frontline · 2D 横屏像素元素塔防
-            </p>
-
-            <p className="text-sm [@media(max-height:500px)]:text-xs text-slate-200/95 mt-6 [@media(max-height:500px)]:mt-2.5 leading-relaxed max-w-lg drop-shadow">
-              部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与六路战场机关，横跨四章二十关与无限征途，迎战远程炮兵编队与三大元素主宰。
-            </p>
-
-            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 mt-8 [@media(max-height:500px)]:mt-4">
-              <button
-                onClick={() => {
-                  userNavigatedRef.current = true;
-                  sound.playSelect();
-                  setScreen('STAGE_SELECT');
-                }}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-5 sm:px-7 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-amber-500 text-slate-950 font-bold text-xs sm:text-sm rounded-lg hover:bg-amber-400 transition-colors shadow-lg whitespace-nowrap"
+              <h1
+                className="text-5xl sm:text-6xl [@media(max-height:500px)]:text-4xl font-extrabold tracking-tight text-slate-50 leading-none"
+                style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
               >
-                <Play className="w-4 h-4 fill-current" />
-                开始作战
-              </button>
-              <button
-                onClick={() => handleSelectStage(ENDLESS_STAGE)}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-purple-600/90 border border-purple-400/60 text-white font-semibold text-xs sm:text-sm rounded-lg hover:bg-purple-500 transition-colors whitespace-nowrap"
-              >
-                <InfinityIcon className="w-4 h-4" />
-                边境无尽裂隙
-              </button>
-              {(() => {
-                const upgradableCount = OPERATORS.filter((op) => {
-                  const lv = save.operatorLevels[op.id] ?? 1;
-                  if (lv >= MAX_OPERATOR_LEVEL) return false;
-                  const c = getUpgradeCost(lv);
+                元素防线
+              </h1>
+              <p className="text-sm sm:text-base [@media(max-height:500px)]:text-xs font-medium text-slate-300/90 tracking-widest mt-3 [@media(max-height:500px)]:mt-1.5">
+                Element Frontline · 2D 横屏像素元素塔防
+              </p>
+
+              <p className="text-sm [@media(max-height:500px)]:text-xs text-slate-200/90 mt-5 [@media(max-height:500px)]:mt-2.5 leading-relaxed max-w-lg">
+                部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与六路战场机关，横跨四章二十关与无限征途，迎战远程炮兵编队与三大元素主宰。
+              </p>
+
+              {/* Primary & Secondary Action Hierarchy */}
+              <div className="flex flex-wrap items-center justify-center gap-2.5 mt-7 [@media(max-height:500px)]:mt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    userNavigatedRef.current = true;
+                    sound.playSelect();
+                    setScreen('STAGE_SELECT');
+                  }}
+                  className="inline-flex items-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-colors shadow-lg whitespace-nowrap"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  开始作战
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectStage(ENDLESS_STAGE)}
+                  className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-[#141d2b]/92 border border-purple-400/50 text-purple-200 hover:bg-[#1b273a] hover:border-purple-300/70 hover:text-white font-semibold text-xs sm:text-sm rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 transition-colors whitespace-nowrap"
+                >
+                  <InfinityIcon className="w-4 h-4 text-purple-300" />
+                  边境无尽裂隙
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3 [@media(max-height:500px)]:mt-2">
+                {(() => {
+                  const upgradableCount = OPERATORS.filter((op) => {
+                    const lv = save.operatorLevels[op.id] ?? 1;
+                    if (lv >= MAX_OPERATOR_LEVEL) return false;
+                    const c = getUpgradeCost(lv);
+                    return (
+                      (save.gold >= c.gold && save.xp >= c.xp && save.shards >= c.shards) ||
+                      save.shards >= getShardTrainCost(lv)
+                    );
+                  }).length;
                   return (
-                    (save.gold >= c.gold && save.xp >= c.xp && save.shards >= c.shards) ||
-                    save.shards >= getShardTrainCost(lv)
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sound.playSelect();
+                        setEncyclopediaTab('operators');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-[#121a26]/90 border border-slate-700/80 text-slate-100 hover:bg-slate-800 hover:border-slate-500 font-medium text-xs rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>干员升级</span>
+                      {upgradableCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-amber-400 text-slate-950 rounded leading-none tabular-nums">
+                          {upgradableCount}
+                        </span>
+                      )}
+                    </button>
                   );
-                }).length;
-                return (
-                  <button
-                    onClick={() => {
-                      sound.playSelect();
-                      setEncyclopediaTab('operators');
-                    }}
-                    className="relative inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-emerald-600/85 border border-emerald-400/55 text-white font-semibold text-xs sm:text-sm rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
-                  >
-                    <BookOpen className="w-4 h-4" />
-                    <span>干员升级</span>
-                    {upgradableCount > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-amber-400 text-slate-950 rounded leading-none">
-                        {upgradableCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })()}
-              <button
-                onClick={() => {
-                  sound.playSelect();
-                  setEncyclopediaTab('enemies');
-                }}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-slate-800/90 border border-slate-700 text-slate-100 font-medium text-xs sm:text-sm rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap"
-              >
-                <BookOpen className="w-4 h-4" />
-                怪物图鉴
-              </button>
-              <button
-                onClick={() => setEncyclopediaTab('profile')}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-slate-800/90 border border-amber-400/35 text-amber-200 font-medium text-xs sm:text-sm rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap font-mono tabular-nums"
-              >
-                <Award className="w-4 h-4 text-amber-300" />
-                <span className="font-sans">档案徽章</span>
-                <span className="text-[11px] sm:text-xs text-sky-300">
-                  {save.unlockedAchievements.length}/{ENDLESS_MILESTONES.length}
-                </span>
-              </button>
-              <button
-                onClick={() => setShowLeaderboard(true)}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 [@media(max-height:500px)]:py-2 bg-slate-800/90 border border-slate-700 text-amber-300 font-medium text-xs sm:text-sm rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap"
-              >
-                <Trophy className="w-4 h-4" />
-                排行榜
-              </button>
-            </div>
+                })()}
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playSelect();
+                    setEncyclopediaTab('enemies');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-[#121a26]/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:border-slate-500 hover:text-white font-medium text-xs rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 transition-colors whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-slate-300" />
+                  怪物图鉴
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEncyclopediaTab('profile')}
+                  className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-[#121a26]/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:border-slate-500 hover:text-white font-medium text-xs rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-colors whitespace-nowrap font-mono tabular-nums"
+                >
+                  <Award className="w-3.5 h-3.5 text-amber-300" />
+                  <span className="font-sans">档案徽章</span>
+                  <span className="text-[11px] text-amber-300">
+                    {save.unlockedAchievements.length}/{ENDLESS_MILESTONES.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLeaderboard(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-[#121a26]/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:border-slate-500 hover:text-white font-medium text-xs rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-colors whitespace-nowrap"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                  排行榜
+                </button>
+              </div>
 
-            <div className="w-full mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 text-left">
-              <DailyBountyPanel
-                dailyBounties={save.dailyBounties}
-                rareMaterials={save.rareMaterials}
-                onClaim={handleClaimDailyBounty}
-                variant="title"
-              />
-            </div>
+              <div className="w-full mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 text-left">
+                <DailyBountyPanel
+                  dailyBounties={save.dailyBounties}
+                  rareMaterials={save.rareMaterials}
+                  onClaim={handleClaimDailyBounty}
+                  variant="title"
+                />
+              </div>
 
-            <div className="mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/90">
-              <span>20 关+无限征途</span>
-              <span aria-hidden="true">·</span>
-              <span>28 种像素元素怪兽</span>
-              <span aria-hidden="true">·</span>
-              <span>7 类战场机关</span>
-              <span aria-hidden="true">·</span>
-              <span>高强度无尽裂隙 & 全键盘操作</span>
+              <div className="mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/85">
+                <span>20 关+无限征途</span>
+                <span aria-hidden="true">·</span>
+                <span>28 种像素元素怪兽</span>
+                <span aria-hidden="true">·</span>
+                <span>7 类战场机关</span>
+                <span aria-hidden="true">·</span>
+                <span>高强度无尽裂隙 & 全键盘操作</span>
+              </div>
             </div>
           </div>
         </div>
