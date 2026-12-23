@@ -20,8 +20,10 @@ import {
   evaluateNewMilestones,
   getDailyBountyById,
   getLocalDateKey,
+  getNextStageFor,
   getShardTrainCost,
   getUpgradeCost,
+  resolveStageById,
 } from './game/data';
 import { sound } from './game/sound';
 import {
@@ -207,9 +209,7 @@ export default function App() {
   const [resumeSnapshot, setResumeSnapshot] = useState<SerializedBattleState | null>(() => {
     const snap = loadActiveBattle();
     if (!snap) return null;
-    const validStage =
-      snap.stageId === ENDLESS_STAGE.id || ALL_CAMPAIGN_STAGES.some((s) => s.id === snap.stageId);
-    if (!validStage) {
+    if (!resolveStageById(snap.stageId)) {
       clearActiveBattle();
       return null;
     }
@@ -219,8 +219,7 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenMode>(() => (resumeSnapshot ? 'PLAYING' : initialUi.screen));
   const [activeStage, setActiveStage] = useState<StageDef>(() => {
     if (resumeSnapshot) {
-      if (resumeSnapshot.stageId === ENDLESS_STAGE.id) return ENDLESS_STAGE;
-      return ALL_CAMPAIGN_STAGES.find((s) => s.id === resumeSnapshot.stageId) ?? ALL_CAMPAIGN_STAGES[0];
+      return resolveStageById(resumeSnapshot.stageId) ?? ALL_CAMPAIGN_STAGES[0];
     }
     return ALL_CAMPAIGN_STAGES[0];
   });
@@ -324,10 +323,7 @@ export default function App() {
     void loadActiveBattleAsync().then((idbSnap) => {
       if (cancelled || !idbSnap || userNavigatedRef.current || screenRef.current === 'PLAYING') return;
       if (resumeSnapshot && idbSnap.savedAt <= resumeSnapshot.savedAt) return;
-      const targetStage =
-        idbSnap.stageId === ENDLESS_STAGE.id
-          ? ENDLESS_STAGE
-          : ALL_CAMPAIGN_STAGES.find((s) => s.id === idbSnap.stageId) ?? null;
+      const targetStage = resolveStageById(idbSnap.stageId);
       if (!targetStage) return;
       setResumeSnapshot(idbSnap);
       setActiveStage(targetStage);
@@ -902,10 +898,7 @@ export default function App() {
     setScreen('TITLE');
   }, []);
 
-  const activeIndex = ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === activeStage.id);
-  const nextStage = activeIndex >= 0 && activeIndex < ALL_CAMPAIGN_STAGES.length - 1
-    ? ALL_CAMPAIGN_STAGES[activeIndex + 1]
-    : null;
+  const nextStage = getNextStageFor(activeStage);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0e141c]">
@@ -971,7 +964,7 @@ export default function App() {
             </p>
 
             <p className="text-sm [@media(max-height:500px)]:text-xs text-slate-200/95 mt-6 [@media(max-height:500px)]:mt-2.5 leading-relaxed max-w-lg drop-shadow">
-              部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与六路战场机关，横跨三章十五关迎战三大元素主宰。
+              部署八名像素干员（支持重复上场与全键盘操作），驾驭八种元素反应与六路战场机关，横跨四章二十关与无限征途，迎战远程炮兵编队与三大元素主宰。
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 mt-8 [@media(max-height:500px)]:mt-4">
@@ -1060,13 +1053,13 @@ export default function App() {
             </div>
 
             <div className="mt-5 sm:mt-6 [@media(max-height:500px)]:mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-300/90">
-              <span>15 个章节关卡</span>
+              <span>20 关+无限征途</span>
               <span aria-hidden="true">·</span>
-              <span>25 种像素元素怪兽</span>
+              <span>28 种像素元素怪兽</span>
               <span aria-hidden="true">·</span>
               <span>7 类战场机关</span>
               <span aria-hidden="true">·</span>
-              <span>三首领无尽裂隙 & 全键盘操作</span>
+              <span>高强度无尽裂隙 & 全键盘操作</span>
             </div>
           </div>
         </div>

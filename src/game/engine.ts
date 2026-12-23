@@ -53,20 +53,20 @@ import {
   TileFeatureDef,
 } from './types';
 
-const MAX_PARTICLES = 64;
-const MAX_RINGS = 10;
-const MAX_FLASHES = 8;
-const MAX_ARCS = 10;
-const MAX_TEXTS = 18;
-const MAX_PROJECTILES = 48;
+const MAX_PARTICLES = 256;
+const MAX_RINGS = 24;
+const MAX_FLASHES = 18;
+const MAX_ARCS = 24;
+const MAX_TEXTS = 40;
+const MAX_PROJECTILES = 96;
 
-const POOL_CAP_ENEMIES = 96;
-const POOL_CAP_PARTICLES = 96;
-const POOL_CAP_PROJECTILES = 72;
-const POOL_CAP_RINGS = 20;
-const POOL_CAP_FLASHES = 16;
-const POOL_CAP_ARCS = 20;
-const POOL_CAP_TEXTS = 32;
+const POOL_CAP_ENEMIES = 180;
+const POOL_CAP_PARTICLES = 256;
+const POOL_CAP_PROJECTILES = 128;
+const POOL_CAP_RINGS = 32;
+const POOL_CAP_FLASHES = 24;
+const POOL_CAP_ARCS = 32;
+const POOL_CAP_TEXTS = 48;
 
 const COL_OVERLOAD_SPARK = ['#FEF08A', '#FDBA74', '#FB923C', '#FFFFFF'] as const;
 const COL_OVERLOAD_SHRAPNEL = ['#EF4444', '#F97316', '#F472B6', '#FDE047'] as const;
@@ -153,6 +153,7 @@ export class GameEngine {
   private flashRingIdx = 0;
   private arcRingIdx = 0;
   private projRingIdx = 0;
+  private lastReactionTileTime = new Float64Array(GRID_ROWS * GRID_COLS).fill(-1);
 
   redeployCds: Record<string, number> = {};
   selectedOpUid: number | null = null;
@@ -326,10 +327,10 @@ export class GameEngine {
   }
 
   private prewarmPools() {
-    for (let i = 0; i < 32; i++) this.enemyPool.push(this.createBlankEnemy());
-    for (let i = 0; i < MAX_PARTICLES; i++) this.particlePool.push(this.createBlankParticle());
-    for (let i = 0; i < MAX_PROJECTILES; i++) this.projectilePool.push(this.createBlankProjectile());
-    for (let i = 0; i < MAX_ARCS; i++) this.arcPool.push(this.createBlankArc());
+    for (let i = 0; i < 128; i++) this.enemyPool.push(this.createBlankEnemy());
+    for (let i = 0; i < POOL_CAP_PARTICLES; i++) this.particlePool.push(this.createBlankParticle());
+    for (let i = 0; i < POOL_CAP_PROJECTILES; i++) this.projectilePool.push(this.createBlankProjectile());
+    for (let i = 0; i < POOL_CAP_ARCS; i++) this.arcPool.push(this.createBlankArc());
     for (let i = 0; i < MAX_RINGS; i++) {
       this.ringPool.push({
         uid: 0,
@@ -418,6 +419,7 @@ export class GameEngine {
     this.flashRingIdx = 0;
     this.arcRingIdx = 0;
     this.projRingIdx = 0;
+    this.lastReactionTileTime.fill(-1);
   }
 
   private releaseEnemyAt(idx: number) {
@@ -1174,8 +1176,12 @@ export class GameEngine {
           this.endlessWaveActive = false;
           const bonus = 500 * Math.max(1, this.endlessWaveIndex);
           this.score += bonus;
-          sound.playVictory();
           this.pendingBuffChoices = rollEndlessBuffChoices(this.endlessWaveIndex);
+          try {
+            sound.playVictory();
+          } catch {
+            // Audio error must never block wave-clear buff selection
+          }
         }
       } else {
         this.finishBattle(true);
@@ -1185,6 +1191,21 @@ export class GameEngine {
 
   private getEndlessScaling() {
     if (!this.isEndless) {
+      const infLv = this.stage.infiniteLevel;
+      if (infLv && infLv >= 1) {
+        const n = infLv - 1;
+        const tier = Math.floor(n / 5);
+        return {
+          hpMult: Math.pow(1.12, n) * (1 + tier * 0.15),
+          atkMult: Math.pow(1.08, n) * (1 + tier * 0.08),
+          shieldMult: Math.pow(1.1, n) * (1 + tier * 0.1),
+          defAdd: Math.round(n * 12 + tier * 28),
+          resAdd: Math.min(48, Math.floor(n * 1.6 + tier * 3)),
+          speedMult: Math.min(1.65, 1 + n * 0.018),
+          atkIntervalMult: Math.max(0.66, 1 - n * 0.012),
+          tier,
+        };
+      }
       return {
         hpMult: 1,
         atkMult: 1,
@@ -1200,13 +1221,13 @@ export class GameEngine {
     const n = w - 1;
     const tier = Math.floor(n / 5);
     return {
-      hpMult: Math.pow(1.16, n) * (1 + tier * 0.12),
-      atkMult: Math.pow(1.105, n) * (1 + tier * 0.06),
-      shieldMult: Math.pow(1.14, n) * (1 + tier * 0.1),
-      defAdd: Math.round(n * 18 + tier * 45),
-      resAdd: Math.min(55, Math.floor(n * 2.1 + tier * 3)),
-      speedMult: Math.min(1.85, 1 + n * 0.024 + tier * 0.03),
-      atkIntervalMult: Math.max(0.62, 1 - n * 0.015),
+      hpMult: Math.pow(1.22, n) * (1 + tier * 0.22),
+      atkMult: Math.pow(1.135, n) * (1 + tier * 0.1),
+      shieldMult: Math.pow(1.18, n) * (1 + tier * 0.15),
+      defAdd: Math.round(n * 24 + tier * 60),
+      resAdd: Math.min(68, Math.floor(n * 2.5 + tier * 4)),
+      speedMult: Math.min(2.1, 1 + n * 0.03 + tier * 0.04),
+      atkIntervalMult: Math.max(0.52, 1 - n * 0.02),
       tier,
     };
   }
@@ -1305,8 +1326,12 @@ export class GameEngine {
 
     if (def.id === 'splitter' || def.id === 'hydro_siren') {
       this.attachAura(enemy, 'hydro', 80, 1.5);
-    } else if (def.id === 'pyro_imp' || def.id === 'ember_knight' || def.id === 'boss_starforge') {
+    } else if (def.id === 'pyro_imp' || def.id === 'ember_knight' || def.id === 'boss_starforge' || def.id === 'pyro_grenadier') {
       this.attachAura(enemy, 'pyro', 85, 1.5);
+    } else if (def.id === 'cryo_mortar') {
+      this.attachAura(enemy, 'cryo', 80, 1.5);
+    } else if (def.id === 'electro_sniper') {
+      this.attachAura(enemy, 'electro', 80, 1.5);
     } else if (def.id === 'anemo_harpy') {
       this.attachAura(enemy, 'anemo', 75, 1.0);
     } else if (def.id === 'geo_sentinel') {
@@ -2229,14 +2254,14 @@ export class GameEngine {
             if (!attackTarget || o.col > attackTarget.col) attackTarget = o;
           }
         }
-        if (!attackTarget && def.isBoss) {
-          // Boss can hit adjacent lane operators within distance
+        if (!attackTarget && (def.isBoss || def.id === 'electro_sniper')) {
+          // Boss and electro sniper can hit adjacent lane operators within distance
           const rSq = (def.rangeTiles + 0.35) * (def.rangeTiles + 0.35);
           for (let k = 0; k < this.operators.length; k++) {
             const o = this.operators[k];
             const dx = e.x - (o.col + 0.5);
             const dy = e.row - o.row;
-            if (dx * dx + dy * dy <= rSq) {
+            if (Math.abs(dy) <= (def.id === 'electro_sniper' ? 1.01 : 2.5) && dx * dx + dy * dy <= rSq) {
               if (!attackTarget || o.hp < attackTarget.hp) attackTarget = o;
             }
           }
@@ -2309,6 +2334,59 @@ export class GameEngine {
               'pyro',
               1.0,
               0.75
+            );
+          } else if (def.id === 'pyro_grenadier') {
+            this.spawnProjectile(
+              'magma_bomb',
+              e.x - 0.18,
+              e.row + 0.36,
+              attackTarget.col + 0.5,
+              attackTarget.row + 0.5,
+              attackTarget.uid,
+              'operator',
+              5.4,
+              '#F97316',
+              7.2,
+              e.atk,
+              'magic',
+              'pyro',
+              1.0,
+              0.95
+            );
+          } else if (def.id === 'cryo_mortar') {
+            this.spawnProjectile(
+              'enemy_cryo',
+              e.x - 0.22,
+              e.row + 0.32,
+              attackTarget.col + 0.5,
+              attackTarget.row + 0.5,
+              attackTarget.uid,
+              'operator',
+              4.9,
+              '#38BDF8',
+              7.6,
+              e.atk,
+              'magic',
+              'cryo',
+              1.0,
+              0.9
+            );
+          } else if (def.id === 'electro_sniper') {
+            this.spawnProjectile(
+              'enemy_electro',
+              e.x - 0.24,
+              e.row + 0.44,
+              attackTarget.col + 0.5,
+              attackTarget.row + 0.5,
+              attackTarget.uid,
+              'operator',
+              9.8,
+              '#C084FC',
+              5.5,
+              e.atk,
+              'magic',
+              'electro',
+              1.0
             );
           } else if (def.id === 'storm_weaver') {
             let px = e.x - 0.2;
@@ -2584,6 +2662,9 @@ export class GameEngine {
                 if (ox * ox + oy * oy <= srSq) {
                   const mult = op.uid === p.targetUid ? 1.0 : 0.55;
                   this.applyHitToOperator(op, p.damage * mult, p.damageType);
+                  if (p.kind === 'enemy_cryo') {
+                    op.chillLeft = Math.max(op.chillLeft ?? 0, 2.6);
+                  }
                 }
               }
             } else {
@@ -2650,7 +2731,8 @@ export class GameEngine {
       const pt = this.particles[i];
       pt.life -= dt;
       if (pt.drag && pt.drag > 0) {
-        const damp = Math.exp(-pt.drag * dt);
+        const x = pt.drag * dt;
+        const damp = x >= 1 ? 0 : 1 - x + x * x * 0.48;
         pt.vx *= damp;
         pt.vy *= damp;
       }
@@ -3263,11 +3345,6 @@ export class GameEngine {
   private finishBattle(victory: boolean) {
     this.phase = victory ? 'VICTORY' : 'DEFEAT';
     this.releaseTransientEffectsForSettlement();
-    if (victory) {
-      sound.playVictory();
-    } else {
-      sound.playDefeat();
-    }
 
     let stars = 0;
     if (victory && !this.isEndless) {
@@ -3321,6 +3398,15 @@ export class GameEngine {
 
     this.summary = summary;
     this.onFinish?.(summary);
+    try {
+      if (victory) {
+        sound.playVictory();
+      } else {
+        sound.playDefeat();
+      }
+    } catch {
+      // Audio error must never interrupt instant settlement display
+    }
   }
 
   private spawnArc(x1: number, y1: number, x2: number, y2: number, color: string, width = 2.5) {
@@ -3480,25 +3566,42 @@ export class GameEngine {
   private spawnReactionExplosion(id: ReactionId, x: number, y: number, extraColor?: string) {
     const rand = (min: number, max: number) => min + Math.random() * (max - min);
     const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+    const tileR = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(y)));
+    const tileC = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(x)));
+    const tileIdx = tileR * GRID_COLS + tileC;
+    const isCrowdBurst = this.lastReactionTileTime[tileIdx] >= 0 && this.simTime - this.lastReactionTileTime[tileIdx] < 0.065;
+    if (!isCrowdBurst) {
+      this.lastReactionTileTime[tileIdx] = this.simTime;
+    }
+    const enemyCount = this.enemies.length;
+    const baseLod = enemyCount >= 100 ? 0.48 : enemyCount >= 60 ? 0.72 : 1.0;
+    const lod = isCrowdBurst ? baseLod * 0.42 : baseLod;
+    const cnt = (n: number) => Math.max(1, Math.round(n * lod));
+    const emitBurstFlash = !isCrowdBurst;
 
     switch (id) {
       case 'overload': {
-        this.spawnFlash(x, y, 1.55, '#F97316', 0.32, 0.95, '#FEF9C3');
-        this.spawnRing(x, y, 1.15, '#FEF08A', 0.26, 4.5, { fillAlpha: 0.24, additive: true });
-        this.spawnRing(x, y, 1.48, '#F97316', 0.42, 4.0, { fillAlpha: 0.14, additive: true, delay: 0.04 });
-        this.spawnRing(x, y, 1.72, '#EF4444', 0.56, 2.5, { dashed: true, delay: 0.09 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.55, '#F97316', 0.32, 0.95, '#FEF9C3');
+          this.spawnRing(x, y, 1.15, '#FEF08A', 0.26, 4.5, { fillAlpha: 0.24, additive: true });
+          this.spawnRing(x, y, 1.48, '#F97316', 0.42, 4.0, { fillAlpha: 0.14, additive: true, delay: 0.04 });
+          this.spawnRing(x, y, 1.72, '#EF4444', 0.56, 2.5, { dashed: true, delay: 0.09 });
+        }
 
-        for (let i = 0; i < 14; i++) {
-          const ang = (Math.PI * 2 * i) / 14 + rand(-0.18, 0.18);
+        const n1 = cnt(14);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.18, 0.18);
           const spd = rand(2.8, 5.4);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(7, 13), 2, pick(COL_OVERLOAD_SPARK), 1, rand(0.28, 0.52), 3.4, 'spark', true);
         }
-        for (let i = 0; i < 10; i++) {
+        const n2 = cnt(10);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(1.6, 3.8);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.8, rand(5, 9), 1.5, pick(COL_OVERLOAD_SHRAPNEL), 1, rand(0.38, 0.65), 1.6, 'diamond', true, 3.2, rand(0, Math.PI), rand(-8, 8));
         }
-        for (let i = 0; i < 7; i++) {
+        const n3 = emitBurstFlash ? cnt(7) : 0;
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.4, 1.5);
           this.emitParticle(x + rand(-0.12, 0.12), y + rand(-0.12, 0.12), Math.cos(ang) * spd, Math.sin(ang) * spd - 0.45, rand(12, 19), rand(26, 38), pick(COL_OVERLOAD_SMOKE), 0.72, rand(0.55, 0.92), 2.2, 'smoke');
@@ -3507,21 +3610,26 @@ export class GameEngine {
       }
 
       case 'frozen': {
-        this.spawnFlash(x, y, 1.2, '#22D3EE', 0.28, 0.82, '#ECFEFF');
-        this.spawnRing(x, y, 0.92, '#CFFAFE', 0.34, 3.2, { fillAlpha: 0.18, additive: true });
-        this.spawnRing(x, y, 1.22, '#38BDF8', 0.52, 2.2, { dashed: true, delay: 0.05 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.2, '#22D3EE', 0.28, 0.82, '#ECFEFF');
+          this.spawnRing(x, y, 0.92, '#CFFAFE', 0.34, 3.2, { fillAlpha: 0.18, additive: true });
+          this.spawnRing(x, y, 1.22, '#38BDF8', 0.52, 2.2, { dashed: true, delay: 0.05 });
+        }
 
-        for (let i = 0; i < 14; i++) {
-          const ang = (Math.PI * 2 * i) / 14 + rand(-0.2, 0.2);
+        const n1 = cnt(14);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.2, 0.2);
           const spd = rand(1.7, 3.9);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.5, rand(6, 12), 2.5, pick(COL_FROZEN_SHARD), 1, rand(0.42, 0.78), 2.1, 'shard', i % 2 === 0, 2.4, rand(0, Math.PI * 2), rand(-9, 9));
         }
-        for (let i = 0; i < 7; i++) {
+        const n2 = cnt(7);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.8, 2.4);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.2, rand(4, 7), 0.8, '#FFFFFF', 1, rand(0.35, 0.6), 2.5, 'diamond', true, 0, Math.PI / 4);
         }
-        for (let i = 0; i < 7; i++) {
+        const n3 = emitBurstFlash ? cnt(7) : 0;
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.3, 1.1);
           this.emitParticle(x + rand(-0.14, 0.14), y + rand(-0.14, 0.14), Math.cos(ang) * spd, Math.sin(ang) * spd - 0.35, rand(12, 18), rand(26, 36), pick(COL_FROZEN_MIST), 0.65, rand(0.55, 0.95), 2.0, 'mist');
@@ -3530,21 +3638,26 @@ export class GameEngine {
       }
 
       case 'vaporize': {
-        this.spawnFlash(x, y, 1.25, '#FB923C', 0.28, 0.8, '#FFF7ED');
-        this.spawnRing(x, y, 1.05, '#FDBA74', 0.32, 3.2, { fillAlpha: 0.16, additive: true });
-        this.spawnRing(x, y, 1.32, '#7DD3FC', 0.5, 2.4, { delay: 0.05 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.25, '#FB923C', 0.28, 0.8, '#FFF7ED');
+          this.spawnRing(x, y, 1.05, '#FDBA74', 0.32, 3.2, { fillAlpha: 0.16, additive: true });
+          this.spawnRing(x, y, 1.32, '#7DD3FC', 0.5, 2.4, { delay: 0.05 });
+        }
 
-        for (let i = 0; i < 11; i++) {
+        const n1 = emitBurstFlash ? cnt(11) : 0;
+        for (let i = 0; i < n1; i++) {
           const ang = rand(-Math.PI, Math.PI);
           const spd = rand(0.35, 1.45);
           this.emitParticle(x + rand(-0.18, 0.18), y + rand(-0.1, 0.18), Math.cos(ang) * spd, Math.sin(ang) * spd * 0.6 - rand(0.55, 1.25), rand(13, 20), rand(28, 42), pick(COL_VAPORIZE_STEAM), 0.72, rand(0.58, 1.02), 2.2, 'mist');
         }
-        for (let i = 0; i < 9; i++) {
+        const n2 = cnt(9);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(2.1, 4.2);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(6, 11), 1.5, pick(COL_VAPORIZE_SPARK), 1, rand(0.24, 0.44), 3.6, 'spark', true);
         }
-        for (let i = 0; i < 7; i++) {
+        const n3 = cnt(7);
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(1.1, 2.7);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.6, rand(4, 6.5), 1.8, pick(COL_VAPORIZE_DROP), 0.95, rand(0.36, 0.62), 1.8, 'circle', false, 2.6);
@@ -3553,21 +3666,26 @@ export class GameEngine {
       }
 
       case 'melt': {
-        this.spawnFlash(x, y, 1.38, '#FACC15', 0.3, 0.9, '#FFFFFF');
-        this.spawnRing(x, y, 1.1, '#FEF08A', 0.28, 3.8, { fillAlpha: 0.2, additive: true });
-        this.spawnRing(x, y, 1.38, '#67E8F9', 0.44, 2.4, { dashed: true, additive: true, delay: 0.04 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.38, '#FACC15', 0.3, 0.9, '#FFFFFF');
+          this.spawnRing(x, y, 1.1, '#FEF08A', 0.28, 3.8, { fillAlpha: 0.2, additive: true });
+          this.spawnRing(x, y, 1.38, '#67E8F9', 0.44, 2.4, { dashed: true, additive: true, delay: 0.04 });
+        }
 
-        for (let i = 0; i < 12; i++) {
-          const ang = (Math.PI * 2 * i) / 12 + rand(-0.15, 0.15);
+        const n1 = cnt(12);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.15, 0.15);
           const spd = rand(2.3, 4.6);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(7, 13), 2, pick(COL_MELT_SPARK), 1, rand(0.28, 0.5), 3.3, 'spark', true);
         }
-        for (let i = 0; i < 9; i++) {
+        const n2 = cnt(9);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(1.4, 3.2);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.5, rand(5, 10), 1.5, pick(COL_MELT_SHARD), 1, rand(0.38, 0.68), 2.0, 'shard', true, 2.3, rand(0, Math.PI * 2), rand(-8, 8));
         }
-        for (let i = 0; i < 6; i++) {
+        const n3 = emitBurstFlash ? cnt(6) : 0;
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.35, 1.1);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.65, rand(11, 17), rand(24, 34), pick(COL_MELT_MIST), 0.58, rand(0.5, 0.85), 2.1, 'mist');
@@ -3576,21 +3694,26 @@ export class GameEngine {
       }
 
       case 'electro_charged': {
-        this.spawnFlash(x, y, 1.15, '#A855F7', 0.25, 0.85, '#F5D0FE');
-        this.spawnRing(x, y, 0.98, '#D8B4FE', 0.3, 3.0, { fillAlpha: 0.16, additive: true });
-        this.spawnRing(x, y, 1.28, '#38BDF8', 0.44, 2.0, { dashed: true, additive: true, delay: 0.04 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.15, '#A855F7', 0.25, 0.85, '#F5D0FE');
+          this.spawnRing(x, y, 0.98, '#D8B4FE', 0.3, 3.0, { fillAlpha: 0.16, additive: true });
+          this.spawnRing(x, y, 1.28, '#38BDF8', 0.44, 2.0, { dashed: true, additive: true, delay: 0.04 });
+        }
 
-        for (let i = 0; i < 3; i++) {
+        const nArc = emitBurstFlash ? Math.max(1, cnt(3)) : 0;
+        for (let i = 0; i < nArc; i++) {
           const ang = rand(0, Math.PI * 2);
           const dist = rand(0.55, 0.95);
           this.spawnArc(x, y, x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, '#E9D5FF', 2.2);
         }
-        for (let i = 0; i < 11; i++) {
-          const ang = (Math.PI * 2 * i) / 11 + rand(-0.22, 0.22);
+        const n1 = cnt(11);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.22, 0.22);
           const spd = rand(1.9, 3.9);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(9, 15), 3, pick(COL_ELECTRO_BOLT), 1, rand(0.24, 0.46), 3.8, 'bolt', true, 0, ang, rand(-4, 4));
         }
-        for (let i = 0; i < 7; i++) {
+        const n2 = cnt(7);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(1.2, 3.2);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(4, 7), 1, pick(COL_ELECTRO_ORB), 1, rand(0.3, 0.55), 2.8, 'circle', true);
@@ -3599,21 +3722,26 @@ export class GameEngine {
       }
 
       case 'superconduct': {
-        this.spawnFlash(x, y, 1.32, '#60A5FA', 0.28, 0.85, '#EFF6FF');
-        this.spawnRing(x, y, 1.25, '#93C5FD', 0.36, 3.4, { fillAlpha: 0.16, additive: true });
-        this.spawnRing(x, y, 1.5, '#C084FC', 0.5, 2.2, { dashed: true, additive: true, delay: 0.05 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.32, '#60A5FA', 0.28, 0.85, '#EFF6FF');
+          this.spawnRing(x, y, 1.25, '#93C5FD', 0.36, 3.4, { fillAlpha: 0.16, additive: true });
+          this.spawnRing(x, y, 1.5, '#C084FC', 0.5, 2.2, { dashed: true, additive: true, delay: 0.05 });
+        }
 
-        for (let i = 0; i < 11; i++) {
-          const ang = (Math.PI * 2 * i) / 11 + rand(-0.2, 0.2);
+        const n1 = cnt(11);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.2, 0.2);
           const spd = rand(1.9, 4.0);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(6, 11), 2, pick(COL_SUPER_SHARD), 1, rand(0.38, 0.68), 2.6, 'shard', true, 0, rand(0, Math.PI * 2), rand(-8, 8));
         }
-        for (let i = 0; i < 8; i++) {
+        const n2 = cnt(8);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(2.2, 4.2);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(8, 14), 2.5, pick(COL_SUPER_BOLT), 1, rand(0.24, 0.42), 3.6, 'bolt', true, 0, ang);
         }
-        for (let i = 0; i < 6; i++) {
+        const n3 = emitBurstFlash ? cnt(6) : 0;
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.4, 1.3);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.25, rand(12, 18), rand(24, 34), pick(COL_SUPER_MIST), 0.55, rand(0.48, 0.82), 2.2, 'mist');
@@ -3623,23 +3751,28 @@ export class GameEngine {
 
       case 'swirl': {
         const swirlCol = extraColor ?? '#34D399';
-        this.spawnFlash(x, y, 1.5, swirlCol, 0.3, 0.72, '#ECFDF5');
-        this.spawnRing(x, y, 1.3, '#34D399', 0.38, 3.0, { fillAlpha: 0.14, additive: true });
-        this.spawnRing(x, y, 1.62, swirlCol, 0.52, 2.8, { dashed: true, additive: true, delay: 0.05 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.5, swirlCol, 0.3, 0.72, '#ECFDF5');
+          this.spawnRing(x, y, 1.3, '#34D399', 0.38, 3.0, { fillAlpha: 0.14, additive: true });
+          this.spawnRing(x, y, 1.62, swirlCol, 0.52, 2.8, { dashed: true, additive: true, delay: 0.05 });
+        }
 
         const tang = 0.58;
-        for (let i = 0; i < 12; i++) {
-          const ang = (Math.PI * 2 * i) / 12;
+        const n1 = cnt(12);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1;
           const spd = rand(2.2, 4.1);
           this.emitParticle(x, y, (Math.cos(ang) - Math.sin(ang) * tang) * spd * 0.78, (Math.sin(ang) + Math.cos(ang) * tang) * spd * 0.78, rand(7, 13), 2, i % 2 === 0 ? '#6EE7B7' : swirlCol, 1, rand(0.38, 0.65), 2.5, 'leaf', true, 0, ang + 0.6, rand(6, 11));
         }
-        for (let i = 0; i < 8; i++) {
+        const n2 = cnt(8);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(1.0, 2.8);
           const cPick = i % 3 === 0 ? swirlCol : i % 3 === 1 ? '#A7F3D0' : '#FFFFFF';
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(4, 7), 1, cPick, 0.95, rand(0.42, 0.7), 2.4, 'diamond', true, 0, Math.PI / 4);
         }
-        for (let i = 0; i < 6; i++) {
+        const n3 = emitBurstFlash ? cnt(6) : 0;
+        for (let i = 0; i < n3; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.6, 1.5);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, rand(12, 18), rand(26, 36), i % 2 === 0 ? '#A7F3D0' : swirlCol, 0.42, rand(0.48, 0.8), 2.2, 'mist');
@@ -3649,16 +3782,20 @@ export class GameEngine {
 
       case 'crystallize': {
         const gemCol = extraColor ?? '#FBBF24';
-        this.spawnFlash(x, y, 1.08, '#F59E0B', 0.26, 0.8, '#FEF9C3');
-        this.spawnRing(x, y, 0.95, '#FBBF24', 0.34, 3.0, { fillAlpha: 0.16, additive: true });
-        this.spawnRing(x, y, 1.18, gemCol, 0.48, 2.0, { dashed: true, delay: 0.05 });
+        if (emitBurstFlash) {
+          this.spawnFlash(x, y, 1.08, '#F59E0B', 0.26, 0.8, '#FEF9C3');
+          this.spawnRing(x, y, 0.95, '#FBBF24', 0.34, 3.0, { fillAlpha: 0.16, additive: true });
+          this.spawnRing(x, y, 1.18, gemCol, 0.48, 2.0, { dashed: true, delay: 0.05 });
+        }
 
-        for (let i = 0; i < 11; i++) {
-          const ang = (Math.PI * 2 * i) / 11 + rand(-0.2, 0.2);
+        const n1 = cnt(11);
+        for (let i = 0; i < n1; i++) {
+          const ang = (Math.PI * 2 * i) / n1 + rand(-0.2, 0.2);
           const spd = rand(1.4, 3.1);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.95, rand(6, 11), 3, i % 3 === 0 ? gemCol : pick(COL_CRYSTAL_SHARD), 1, rand(0.45, 0.8), 1.7, 'crystal', true, 3.1, rand(0, Math.PI * 2), rand(-7, 7));
         }
-        for (let i = 0; i < 8; i++) {
+        const n2 = cnt(8);
+        for (let i = 0; i < n2; i++) {
           const ang = rand(0, Math.PI * 2);
           const spd = rand(0.7, 2.1);
           this.emitParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.4, rand(3.5, 6), 0.8, '#FEF9C3', 1, rand(0.4, 0.72), 2.3, 'diamond', true, 0, Math.PI / 4);

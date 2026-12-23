@@ -154,6 +154,7 @@ export const BattleView = React.memo(function BattleView({
   const [recoveredRun, setRecoveredRun] = useState(false);
   const needsRedrawRef = useRef(true);
   const deferredSaveTimerRef = useRef<number | null>(null);
+  const settlementTimerRef = useRef<number | null>(null);
   const saveStepRef = useRef<(() => string | null) | null>(null);
   const battleDirtyRef = useRef(false);
 
@@ -305,6 +306,10 @@ export const BattleView = React.memo(function BattleView({
   }, [persistCurrentBattle]);
 
   const initEngine = useCallback((useSnapshot?: SerializedBattleState | null) => {
+    if (settlementTimerRef.current !== null) {
+      window.clearTimeout(settlementTimerRef.current);
+      settlementTimerRef.current = null;
+    }
     finishReportedRef.current = false;
     skipAutosaveRef.current = false;
     battleDirtyRef.current = false;
@@ -319,15 +324,15 @@ export const BattleView = React.memo(function BattleView({
         scheduleIdleClearActiveBattle();
         if (!finishReportedRef.current) {
           finishReportedRef.current = true;
-          // Frame-stage settlement: paint modal on next rAF, defer heavy App stats/save writes by 80ms
-          requestAnimationFrame(() => {
-            if (engineRef.current) {
-              setHud(engineRef.current.getHudSnapshot());
-            }
-          });
-          window.setTimeout(() => {
+          // Show settlement modal IMMEDIATELY on the exact frame the battle finishes (zero extra click!)
+          if (engineRef.current) {
+            setHud(engineRef.current.getHudSnapshot());
+          }
+          // Defer heavy App stats/achievement/save writes slightly so the settlement modal paints at 60fps first
+          settlementTimerRef.current = window.setTimeout(() => {
+            settlementTimerRef.current = null;
             finishCbRef.current(summary);
-          }, 80);
+          }, 60);
         }
       },
       preferredRows
@@ -403,6 +408,9 @@ export const BattleView = React.memo(function BattleView({
     let lastMilestoneScore = -1;
     let loggedLoopError = false;
     let lastRenderedPhase: string | null = null;
+    let lastSyncedPhase: string | null = null;
+    let lastSyncedHadBuff = false;
+    let lastSyncedEngine: GameEngine | null = null;
     needsRedrawRef.current = true;
 
     const drawNow = (now: number) => {
@@ -489,6 +497,12 @@ export const BattleView = React.memo(function BattleView({
       const engine = engineRef.current;
       const canvas = canvasRef.current;
       if (engine && canvas && !document.hidden) {
+        if (engine !== lastSyncedEngine) {
+          lastSyncedEngine = engine;
+          lastSyncedPhase = null;
+          lastSyncedHadBuff = false;
+          lastSavedWave = -1;
+        }
         try {
           if (engine.phase === 'PLAYING' && !engine.pendingBuffChoices) {
             accumulator += frameDt;
@@ -508,6 +522,23 @@ export const BattleView = React.memo(function BattleView({
             }
           } else {
             accumulator = 0;
+          }
+
+          // Failsafe instant UI sync: never wait for a click when battle ends or endless wave-clear buff pops
+          const hasBuffNow = Boolean(engine.pendingBuffChoices);
+          if (
+            (engine.phase === 'VICTORY' || engine.phase === 'DEFEAT') &&
+            lastSyncedPhase !== engine.phase
+          ) {
+            lastSyncedPhase = engine.phase;
+            lastSyncedHadBuff = hasBuffNow;
+            setHud(engine.getHudSnapshot());
+            needsRedrawRef.current = true;
+          } else if (hasBuffNow && !lastSyncedHadBuff) {
+            lastSyncedHadBuff = true;
+            setHud(engine.getHudSnapshot());
+          } else if (!hasBuffNow && lastSyncedHadBuff) {
+            lastSyncedHadBuff = false;
           }
 
           const shouldRender =
@@ -539,6 +570,8 @@ export const BattleView = React.memo(function BattleView({
             hudTimer += Math.min(frameDt, 0.05);
             if (hudTimer >= 0.34) {
               hudTimer = 0;
+              lastSyncedPhase = engine.phase;
+              lastSyncedHadBuff = Boolean(engine.pendingBuffChoices);
               setHud(engine.getHudSnapshot());
 
               const rxDelta = Math.max(0, engine.reactionsCount - engine.committedReactions);
@@ -612,6 +645,10 @@ export const BattleView = React.memo(function BattleView({
     return () => {
       cancelAnimationFrame(rafId);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (settlementTimerRef.current !== null) {
+        window.clearTimeout(settlementTimerRef.current);
+        settlementTimerRef.current = null;
+      }
       ctxRef.current = null;
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);

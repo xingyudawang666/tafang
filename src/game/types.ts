@@ -48,7 +48,10 @@ export type EnemyArchetype =
   | 'sky_scout'
   | 'frost_gargoyle'
   | 'pyro_drake'
-  | 'boss_starforge';
+  | 'boss_starforge'
+  | 'pyro_grenadier'
+  | 'cryo_mortar'
+  | 'electro_sniper';
 
 export type TileFeatureType =
   | 'pyro_vent'
@@ -164,7 +167,8 @@ export interface StageReward {
 export interface StageDef {
   id: string;
   code: string;
-  chapter?: 1 | 2 | 3;
+  chapter?: 1 | 2 | 3 | 4;
+  infiniteLevel?: number;
   name: string;
   subtitle: string;
   theme: StageTheme;

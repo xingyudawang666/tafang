@@ -1028,6 +1028,75 @@ export const ENEMIES: Record<EnemyArchetype, EnemyDef> = {
     desc: '第三章终局首领，掌控熔火与星岩之力！半血触发全路星陨天罚并召唤精锐护卫。',
     color: '#FBBF24',
   },
+  pyro_grenadier: {
+    id: 'pyro_grenadier',
+    name: '炽焰掷弹兵',
+    category: '远程爆破',
+    element: 'pyro',
+    skillName: '爆裂火雷',
+    skillDesc: '超远距离抛射火焰手雷，命中目标及周围 1 格干员造成范围爆破伤害。',
+    hp: 760,
+    shield: 0,
+    atk: 135,
+    def: 30,
+    res: 28,
+    speed: 0.48,
+    atkInterval: 2.35,
+    rangeTiles: 3.1,
+    reward: 36,
+    leakCost: 1,
+    knockbackResist: 0.2,
+    radius: 0.36,
+    desc: '远程炮手单位，站在后排向干员阵地抛射爆裂火雷，建议用高机动近卫或狙击优先点杀。',
+    color: '#F97316',
+  },
+  cryo_mortar: {
+    id: 'cryo_mortar',
+    name: '霜晶迫击炮',
+    category: '远程寒炮',
+    element: 'cryo',
+    isElite: true,
+    skillName: '极寒榴弹',
+    skillDesc: '超远距离发射冰晶迫击弹，造成范围伤害并迟滞落点周围所有干员。',
+    hp: 1180,
+    shield: 380,
+    shieldElement: 'cryo',
+    atk: 145,
+    def: 52,
+    res: 32,
+    speed: 0.42,
+    atkInterval: 2.7,
+    rangeTiles: 3.6,
+    reward: 48,
+    leakCost: 2,
+    knockbackResist: 0.55,
+    radius: 0.41,
+    desc: '重型远程精英炮手，自带冰晶护盾并以寒霜榴弹覆盖范围减速，推荐火系融化破盾。',
+    color: '#38BDF8',
+  },
+  electro_sniper: {
+    id: 'electro_sniper',
+    name: '雷霆狙击手',
+    category: '远程狙击',
+    element: 'electro',
+    skillName: '跨路雷弹',
+    skillDesc: '极远射程（可瞄准相邻路），发射高速高伤穿甲雷霆弹狙击关键干员。',
+    hp: 690,
+    shield: 180,
+    shieldElement: 'electro',
+    atk: 195,
+    def: 26,
+    res: 36,
+    speed: 0.52,
+    atkInterval: 2.45,
+    rangeTiles: 4.1,
+    reward: 42,
+    leakCost: 1,
+    knockbackResist: 0.25,
+    radius: 0.35,
+    desc: '远程精准射手，可跨相邻道路锁定干员，单发爆发极高，注意部署重装与医疗保护后排。',
+    color: '#C084FC',
+  },
 };
 
 export const CHAPTER_1_STAGES: StageDef[] = [
@@ -2702,11 +2771,675 @@ export const CHAPTER_3_STAGES: StageDef[] = [
   },
 ];
 
+export const CHAPTER_4_STAGES: StageDef[] = [
+  {
+    id: '4-1',
+    code: '4-1',
+    chapter: 4,
+    name: '前线炮垒',
+    subtitle: '炽焰掷弹兵初登场，注意分散站位规避火雷溅射',
+    theme: 'outpost',
+    initialDp: 165,
+    baseDurability: 10,
+    parTimeSeconds: 185,
+    tip: '炽焰掷弹兵射程长达 3 格且会造成范围溅射，建议分散部署干员并及时开盾回血。',
+    failureHint: '优先用医疗维持前排血量，并错开干员站位避免火雷同时炸到多名单位。',
+    mainEnemies: ['pyro_grenadier', 'shielder', 'runner', 'sky_scout'],
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    tileFeatures: [
+      { row: 1, col: 2, type: 'heal_spring' },
+      { row: 4, col: 2, type: 'dp_crystal' },
+      { row: 2, col: 5, type: 'pyro_vent' },
+    ],
+    waves: [
+      {
+        waveNumber: 1,
+        prepDelay: 4,
+        entries: [
+          { enemyId: 'grunt', count: 6, interval: 1.45 },
+          { enemyId: 'pyro_grenadier', count: 2, interval: 2.8, lane: 1 },
+        ],
+      },
+      {
+        waveNumber: 2,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'shielder', count: 4, interval: 1.6 },
+          { enemyId: 'pyro_grenadier', count: 3, interval: 2.5 },
+        ],
+      },
+      {
+        waveNumber: 3,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'sky_scout', count: 5, interval: 1.35 },
+          { enemyId: 'pyro_grenadier', count: 4, interval: 2.2 },
+          { enemyId: 'runner', count: 6, interval: 1.1 },
+        ],
+      },
+      {
+        waveNumber: 4,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'heavy', count: 4, interval: 1.75 },
+          { enemyId: 'pyro_grenadier', count: 5, interval: 2.0 },
+          { enemyId: 'bomber', count: 4, interval: 1.4 },
+        ],
+      },
+      {
+        waveNumber: 5,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'geo_sentinel', count: 3, interval: 2.1 },
+          { enemyId: 'pyro_grenadier', count: 6, interval: 1.8 },
+          { enemyId: 'pyro_imp', count: 7, interval: 1.0 },
+        ],
+      },
+      {
+        waveNumber: 6,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'ember_knight', count: 2, interval: 3.0, lane: 2 },
+          { enemyId: 'pyro_grenadier', count: 6, interval: 1.65 },
+          { enemyId: 'hydro_siren', count: 3, interval: 2.2 },
+        ],
+      },
+    ],
+    reward: { gold: 980, xp: 620, shards: 4, rareMaterials: 2 },
+  },
+  {
+    id: '4-2',
+    code: '4-2',
+    chapter: 4,
+    name: '霜轨阵地',
+    subtitle: '霜晶迫击炮远程范围迟滞，配合暴雪突袭考验火力调度',
+    theme: 'glacier',
+    initialDp: 175,
+    baseDurability: 10,
+    parTimeSeconds: 195,
+    tip: '霜晶迫击炮自带冰盾并能远程减速一大片干员，用赤焰触发融化能快速击碎冰盾。',
+    failureHint: '若攻速被严重拖慢，请把主输出放在迫击炮溅射范围外，或优先清除迫击炮。',
+    mainEnemies: ['cryo_mortar', 'pyro_grenadier', 'frost_gargoyle', 'glacier_colossus'],
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    hazard: { type: 'frost_snap', interval: 20, label: '极寒脉冲' },
+    tileFeatures: [
+      { row: 1, col: 3, type: 'pyro_vent' },
+      { row: 4, col: 3, type: 'electro_conduit' },
+      { row: 2, col: 1, type: 'heal_spring' },
+      { row: 3, col: 2, type: 'dp_crystal' },
+    ],
+    waves: [
+      {
+        waveNumber: 1,
+        prepDelay: 4,
+        entries: [
+          { enemyId: 'shielder', count: 5, interval: 1.5 },
+          { enemyId: 'cryo_mortar', count: 2, interval: 3.1 },
+        ],
+      },
+      {
+        waveNumber: 2,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'frost_gargoyle', count: 5, interval: 1.45 },
+          { enemyId: 'cryo_mortar', count: 3, interval: 2.7 },
+        ],
+      },
+      {
+        waveNumber: 3,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'pyro_grenadier', count: 4, interval: 2.1 },
+          { enemyId: 'cryo_mortar', count: 3, interval: 2.5 },
+          { enemyId: 'heavy', count: 4, interval: 1.7 },
+        ],
+      },
+      {
+        waveNumber: 4,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'glacier_colossus', count: 2, interval: 3.0 },
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.4 },
+          { enemyId: 'runner', count: 8, interval: 0.9 },
+        ],
+      },
+      {
+        waveNumber: 5,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'pyro_grenadier', count: 5, interval: 1.85 },
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.2 },
+          { enemyId: 'anemo_harpy', count: 5, interval: 1.3 },
+        ],
+      },
+      {
+        waveNumber: 6,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'glacier_colossus', count: 2, interval: 2.8 },
+          { enemyId: 'cryo_mortar', count: 5, interval: 2.1 },
+          { enemyId: 'frost_gargoyle', count: 6, interval: 1.3 },
+        ],
+      },
+    ],
+    reward: { gold: 1100, xp: 700, shards: 5, rareMaterials: 2 },
+  },
+  {
+    id: '4-3',
+    code: '4-3',
+    chapter: 4,
+    name: '雷塔狙击廊',
+    subtitle: '雷霆狙击手跨路点名高威胁干员，严防后排减员',
+    theme: 'storm',
+    initialDp: 185,
+    baseDurability: 10,
+    parTimeSeconds: 205,
+    tip: '雷霆狙击手射程极远且可攻击相邻路，建议前排布置高生命重装吸收火力，并搭配治疗。',
+    failureHint: '干员频繁被击倒时，注意补充治疗或用护盾羁绊强化生存。',
+    mainEnemies: ['electro_sniper', 'storm_weaver', 'cryo_mortar', 'wraith'],
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    hazard: { type: 'ion_surge', interval: 18, label: '电离风暴' },
+    tileFeatures: [
+      { row: 0, col: 4, type: 'hazard_mine' },
+      { row: 5, col: 4, type: 'hazard_mine' },
+      { row: 2, col: 2, type: 'electro_conduit' },
+      { row: 3, col: 1, type: 'heal_spring' },
+    ],
+    waves: [
+      {
+        waveNumber: 1,
+        prepDelay: 4,
+        entries: [
+          { enemyId: 'heavy', count: 4, interval: 1.6 },
+          { enemyId: 'electro_sniper', count: 3, interval: 2.6 },
+        ],
+      },
+      {
+        waveNumber: 2,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'storm_weaver', count: 3, interval: 2.1 },
+          { enemyId: 'electro_sniper', count: 4, interval: 2.2 },
+        ],
+      },
+      {
+        waveNumber: 3,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'wraith', count: 4, interval: 1.6, lane: 0, spawnCol: 5 },
+          { enemyId: 'electro_sniper', count: 5, interval: 2.0 },
+          { enemyId: 'shielder', count: 5, interval: 1.3 },
+        ],
+      },
+      {
+        waveNumber: 4,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'cryo_mortar', count: 3, interval: 2.4 },
+          { enemyId: 'electro_sniper', count: 5, interval: 1.85 },
+          { enemyId: 'pyro_grenadier', count: 4, interval: 2.0 },
+        ],
+      },
+      {
+        waveNumber: 5,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'geo_sentinel', count: 4, interval: 1.9 },
+          { enemyId: 'electro_sniper', count: 6, interval: 1.75 },
+          { enemyId: 'hydro_siren', count: 3, interval: 2.0 },
+        ],
+      },
+      {
+        waveNumber: 6,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'pyro_drake', count: 3, interval: 2.3 },
+          { enemyId: 'electro_sniper', count: 6, interval: 1.6 },
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.2 },
+        ],
+      },
+    ],
+    reward: { gold: 1220, xp: 780, shards: 5, rareMaterials: 2 },
+  },
+  {
+    id: '4-4',
+    code: '4-4',
+    chapter: 4,
+    name: '交叉炮火',
+    subtitle: '三类远程炮兵联合压制，裂隙暗门同步突袭',
+    theme: 'citadel',
+    initialDp: 195,
+    baseDurability: 10,
+    parTimeSeconds: 215,
+    tip: '三大远程敌种会同时从不同道路轰炸阵地，善用大招联动与全队技能爆发抢占先手。',
+    failureHint: '若防线吃紧，可提前使用全队技能（E/按钮）清理后排炮兵群。',
+    mainEnemies: ['pyro_grenadier', 'cryo_mortar', 'electro_sniper', 'ember_knight'],
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    hazard: { type: 'ash_storm', interval: 18, label: '灰烬风暴' },
+    blockedCells: [
+      { row: 2, col: 4 },
+      { row: 3, col: 4 },
+    ],
+    tileFeatures: [
+      { row: 1, col: 1, type: 'dp_crystal' },
+      { row: 4, col: 1, type: 'heal_spring' },
+      { row: 0, col: 5, type: 'rift_portal' },
+      { row: 5, col: 5, type: 'rift_portal' },
+    ],
+    waves: [
+      {
+        waveNumber: 1,
+        prepDelay: 4,
+        entries: [
+          { enemyId: 'pyro_grenadier', count: 4, interval: 2.0 },
+          { enemyId: 'shielder', count: 5, interval: 1.3 },
+        ],
+      },
+      {
+        waveNumber: 2,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.2 },
+          { enemyId: 'electro_sniper', count: 4, interval: 2.0 },
+        ],
+      },
+      {
+        waveNumber: 3,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'ember_knight', count: 3, interval: 2.6 },
+          { enemyId: 'pyro_grenadier', count: 5, interval: 1.7 },
+          { enemyId: 'wraith', count: 4, interval: 1.5, lane: 0, spawnCol: 5 },
+        ],
+      },
+      {
+        waveNumber: 4,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'pyro_drake', count: 4, interval: 2.0 },
+          { enemyId: 'electro_sniper', count: 5, interval: 1.7 },
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.0 },
+        ],
+      },
+      {
+        waveNumber: 5,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'glacier_colossus', count: 2, interval: 2.6 },
+          { enemyId: 'geo_sentinel', count: 4, interval: 1.8 },
+          { enemyId: 'pyro_grenadier', count: 6, interval: 1.5 },
+          { enemyId: 'electro_sniper', count: 5, interval: 1.7 },
+        ],
+      },
+      {
+        waveNumber: 6,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'ember_knight', count: 3, interval: 2.4 },
+          { enemyId: 'storm_weaver', count: 4, interval: 1.8 },
+          { enemyId: 'cryo_mortar', count: 5, interval: 1.9 },
+          { enemyId: 'pyro_grenadier', count: 6, interval: 1.45 },
+        ],
+      },
+      {
+        waveNumber: 7,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'pyro_drake', count: 4, interval: 1.8 },
+          { enemyId: 'electro_sniper', count: 6, interval: 1.55 },
+          { enemyId: 'bomber', count: 7, interval: 1.1 },
+          { enemyId: 'anemo_harpy', count: 5, interval: 1.3 },
+        ],
+      },
+    ],
+    reward: { gold: 1400, xp: 900, shards: 6, rareMaterials: 3 },
+  },
+  {
+    id: '4-5',
+    code: '4-5',
+    chapter: 4,
+    name: '终末要塞',
+    subtitle: '炮兵军团压境，双首领雷暴主宰与焚星主宰联合攻城！',
+    theme: 'abyss',
+    initialDp: 210,
+    baseDurability: 12,
+    parTimeSeconds: 260,
+    tip: '终局双首领攻坚战！务必优先凑齐元素共鸣与护盾治疗，并利用地雷与涌泉稳守核心。',
+    failureHint: '建议先升级主力干员至 10 级以上，或在「无限征途」刷取金币经验与碎片。',
+    mainEnemies: ['boss_tempest', 'boss_starforge', 'pyro_grenadier', 'cryo_mortar', 'electro_sniper'],
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    hazard: { type: 'meteor_rain', interval: 16, label: '天陨轰击' },
+    tileFeatures: [
+      { row: 1, col: 2, type: 'heal_spring' },
+      { row: 4, col: 2, type: 'heal_spring' },
+      { row: 2, col: 3, type: 'electro_conduit' },
+      { row: 3, col: 3, type: 'cryo_glyph' },
+      { row: 0, col: 5, type: 'hazard_mine' },
+      { row: 5, col: 5, type: 'hazard_mine' },
+    ],
+    waves: [
+      {
+        waveNumber: 1,
+        prepDelay: 5,
+        entries: [
+          { enemyId: 'pyro_grenadier', count: 5, interval: 1.7 },
+          { enemyId: 'shielder', count: 6, interval: 1.2 },
+        ],
+      },
+      {
+        waveNumber: 2,
+        prepDelay: 6,
+        entries: [
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.0 },
+          { enemyId: 'electro_sniper', count: 5, interval: 1.75 },
+          { enemyId: 'runner', count: 8, interval: 0.85 },
+        ],
+      },
+      {
+        waveNumber: 3,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'ember_knight', count: 3, interval: 2.4 },
+          { enemyId: 'pyro_drake', count: 4, interval: 1.9 },
+          { enemyId: 'hydro_siren', count: 3, interval: 2.0 },
+        ],
+      },
+      {
+        waveNumber: 4,
+        prepDelay: 7,
+        entries: [
+          { enemyId: 'glacier_colossus', count: 3, interval: 2.4 },
+          { enemyId: 'pyro_grenadier', count: 6, interval: 1.45 },
+          { enemyId: 'cryo_mortar', count: 5, interval: 1.85 },
+        ],
+      },
+      {
+        waveNumber: 5,
+        prepDelay: 8,
+        entries: [
+          { enemyId: 'geo_sentinel', count: 5, interval: 1.7 },
+          { enemyId: 'electro_sniper', count: 7, interval: 1.45 },
+          { enemyId: 'storm_weaver', count: 4, interval: 1.75 },
+        ],
+      },
+      {
+        waveNumber: 6,
+        prepDelay: 8,
+        isBossWave: true,
+        label: '第 6 波 · 双首领联合攻城！',
+        entries: [
+          { enemyId: 'boss_tempest', count: 1, interval: 2.0, lane: 1 },
+          { enemyId: 'boss_starforge', count: 1, interval: 2.0, lane: 4 },
+          { enemyId: 'pyro_grenadier', count: 5, interval: 1.8 },
+          { enemyId: 'cryo_mortar', count: 4, interval: 2.2 },
+          { enemyId: 'electro_sniper', count: 5, interval: 1.9 },
+        ],
+      },
+    ],
+    reward: { gold: 2200, xp: 1400, shards: 10, rareMaterials: 5 },
+  },
+];
+
 export const ALL_CAMPAIGN_STAGES: StageDef[] = [
   ...CHAPTER_1_STAGES,
   ...CHAPTER_2_STAGES,
   ...CHAPTER_3_STAGES,
+  ...CHAPTER_4_STAGES,
 ];
+
+const INFINITE_THEMES: StageDef['theme'][] = [
+  'outpost',
+  'forest',
+  'bridge',
+  'glacier',
+  'storm',
+  'volcano',
+  'citadel',
+  'abyss',
+  'rift',
+];
+const INFINITE_HAZARDS: Array<NonNullable<StageDef['hazard']>> = [
+  { type: 'ash_storm', interval: 18, label: '灰烬风暴' },
+  { type: 'frost_snap', interval: 19, label: '极寒脉冲' },
+  { type: 'ion_surge', interval: 17, label: '电离风暴' },
+  { type: 'meteor_rain', interval: 16, label: '天陨轰击' },
+];
+const INFINITE_FEATURE_POOL: TileFeatureType[] = [
+  'dp_crystal',
+  'heal_spring',
+  'electro_conduit',
+  'cryo_glyph',
+  'pyro_vent',
+  'hazard_mine',
+];
+const INFINITE_SWARM_POOL: EnemyArchetype[] = [
+  'grunt',
+  'runner',
+  'shielder',
+  'heavy',
+  'pyro_imp',
+  'sky_scout',
+  'splitter',
+  'bomber',
+];
+const INFINITE_RANGED_POOL: EnemyArchetype[] = [
+  'caster',
+  'cryo_archer',
+  'pyro_grenadier',
+  'cryo_mortar',
+  'electro_sniper',
+  'storm_weaver',
+  'hydro_siren',
+];
+const INFINITE_ELITE_POOL: EnemyArchetype[] = [
+  'breaker',
+  'geo_sentinel',
+  'glacier_colossus',
+  'ember_knight',
+  'pyro_drake',
+  'frost_gargoyle',
+  'anemo_harpy',
+  'wraith',
+];
+const INFINITE_STAGE_NAMES = [
+  '边境前哨',
+  '迷雾防线',
+  '断崖要塞',
+  '霜焰回廊',
+  '雷云高地',
+  '熔火峡谷',
+  '星环堡垒',
+  '裂隙深渊',
+  '暗潮关隘',
+  '永昼穹顶',
+];
+
+function infHash(seed: number): number {
+  let x = (seed * 2654435761) >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 2246822507) >>> 0;
+  x ^= x >>> 13;
+  return (x >>> 0) / 4294967296;
+}
+
+export function parseInfiniteStageLevel(stageId: string): number | null {
+  if (!stageId.startsWith('inf-')) return null;
+  const n = Number.parseInt(stageId.slice(4), 10);
+  if (!Number.isFinite(n) || n < 1) return null;
+  return n;
+}
+
+/**
+ * Deterministic classic infinite procedural campaign stage (EX-1, EX-2, EX-3 ... EX-∞).
+ * Mirrors popular mobile TD / casual stage-progression games: clear EX-N to unlock EX-(N+1),
+ * rotating themes/hazards/artillery squads, and throwing escalating Boss sieges every 5 stages.
+ */
+export function generateInfiniteStage(level: number): StageDef {
+  const lv = Math.max(1, Math.floor(level));
+  const theme = INFINITE_THEMES[(lv - 1) % INFINITE_THEMES.length];
+  const isBossStage = lv % 5 === 0;
+  const waveCount = Math.min(10, 5 + Math.floor((lv - 1) / 3));
+  const hazard =
+    lv >= 2 && (lv % 2 === 0 || isBossStage)
+      ? INFINITE_HAZARDS[lv % INFINITE_HAZARDS.length]
+      : undefined;
+
+  const featureCount = Math.min(6, 2 + Math.floor(lv / 4));
+  const tileFeatures: StageDef['tileFeatures'] = [];
+  for (let i = 0; i < featureCount; i++) {
+    const r = Math.floor(infHash(lv * 31 + i * 7) * 6);
+    const c = 1 + Math.floor(infHash(lv * 53 + i * 13) * 5);
+    if (tileFeatures.some((t) => t.row === r && t.col === c)) continue;
+    tileFeatures.push({
+      row: r,
+      col: c,
+      type: INFINITE_FEATURE_POOL[Math.floor(infHash(lv * 17 + i * 19) * INFINITE_FEATURE_POOL.length)],
+    });
+  }
+
+  const pickSwarm = (idx: number) =>
+    INFINITE_SWARM_POOL[Math.floor(infHash(lv * 101 + idx * 29) * INFINITE_SWARM_POOL.length)];
+  const pickRanged = (idx: number) =>
+    INFINITE_RANGED_POOL[Math.floor(infHash(lv * 131 + idx * 37) * INFINITE_RANGED_POOL.length)];
+  const pickElite = (idx: number) =>
+    INFINITE_ELITE_POOL[Math.floor(infHash(lv * 157 + idx * 41) * INFINITE_ELITE_POOL.length)];
+
+  const countScale = 1 + Math.min(2.6, (lv - 1) * 0.085);
+  const intervalScale = Math.max(0.45, 1 - (lv - 1) * 0.018);
+
+  const mainEnemySet = new Set<EnemyArchetype>();
+  const waves: WaveDef[] = [];
+  for (let w = 1; w <= waveCount; w++) {
+    const isFinalBoss = isBossStage && w === waveCount;
+    const entries: WaveDef['entries'] = [];
+    const swarmId = pickSwarm(w * 2);
+    const rangedId = pickRanged(w * 3);
+    const eliteId = pickElite(w * 5);
+
+    entries.push({
+      enemyId: swarmId,
+      count: Math.round((4 + w * 1.4) * countScale),
+      interval: Math.max(0.42, 1.35 * intervalScale),
+    });
+    mainEnemySet.add(swarmId);
+
+    if (w >= 2 || lv >= 2) {
+      entries.push({
+        enemyId: rangedId,
+        count: Math.max(2, Math.round((1.5 + w * 0.75) * countScale)),
+        interval: Math.max(0.75, 2.1 * intervalScale),
+      });
+      mainEnemySet.add(rangedId);
+    }
+
+    if (w >= 3 || lv >= 4) {
+      entries.push({
+        enemyId: eliteId,
+        count: Math.max(1, Math.round((1 + (w - 2) * 0.55) * (1 + (lv - 1) * 0.055))),
+        interval: Math.max(0.95, 2.35 * intervalScale),
+      });
+      mainEnemySet.add(eliteId);
+    }
+
+    // Guarantee grenadier / mortar / sniper presence frequently
+    if (w === Math.ceil(waveCount / 2)) {
+      const gunId: EnemyArchetype =
+        lv % 3 === 1 ? 'pyro_grenadier' : lv % 3 === 2 ? 'cryo_mortar' : 'electro_sniper';
+      entries.push({
+        enemyId: gunId,
+        count: Math.max(2, Math.round((2 + lv * 0.16))),
+        interval: Math.max(0.85, 1.9 * intervalScale),
+      });
+      mainEnemySet.add(gunId);
+    }
+
+    if (isFinalBoss) {
+      const bossCycle = (Math.floor(lv / 5) - 1) % 3;
+      const bossId: EnemyArchetype =
+        bossCycle === 0 ? 'boss_molten' : bossCycle === 1 ? 'boss_tempest' : 'boss_starforge';
+      const bossCount = lv >= 20 ? 3 : lv >= 10 ? 2 : 1;
+      entries.unshift({
+        enemyId: bossId,
+        count: bossCount,
+        interval: 3.4,
+        lane: 2,
+      });
+      mainEnemySet.add(bossId);
+    }
+
+    waves.push({
+      waveNumber: w,
+      prepDelay: w === 1 ? 4 : 6,
+      isBossWave: isFinalBoss,
+      label: isFinalBoss
+        ? `第 ${w} 波 · EX-${lv} 首领攻城！`
+        : undefined,
+      entries,
+    });
+  }
+
+  const baseName = INFINITE_STAGE_NAMES[(lv - 1) % INFINITE_STAGE_NAMES.length];
+  return {
+    id: `inf-${lv}`,
+    code: `EX-${lv}`,
+    infiniteLevel: lv,
+    name: `${baseName} · ${lv}阶`,
+    subtitle: isBossStage
+      ? `首领关卡 · 敌军全面强化，击破首领解锁 EX-${lv + 1}`
+      : `无限征途第 ${lv} 关 · 敌军强度与数量持续递增`,
+    theme,
+    initialDp: Math.min(280, 170 + Math.floor(lv * 2.5)),
+    baseDurability: isBossStage ? 12 : 10,
+    parTimeSeconds: 180 + waveCount * 16,
+    tip: isBossStage
+      ? '每 5 关出现强力首领，记得利用地形机关与全队技能抢先击破远程炮兵！'
+      : '通关当前无限关卡即可解锁下一阶挑战，敌军将越来越强、越来越多。',
+    failureHint: '尝试先强化干员等级，或调整前排重装与治疗覆盖远程炮火。',
+    mainEnemies: Array.from(mainEnemySet).slice(0, 5),
+    activeLanes: [0, 1, 2, 3, 4, 5],
+    hazard,
+    tileFeatures,
+    waves,
+    reward: {
+      gold: 420 + lv * 95,
+      xp: 260 + lv * 60,
+      shards: 2 + Math.floor(lv / 2),
+      rareMaterials: 1 + Math.floor(lv / 4),
+    },
+  };
+}
+
+export function resolveStageById(stageId: string): StageDef | null {
+  if (stageId === ENDLESS_STAGE.id) return ENDLESS_STAGE;
+  const fixed = ALL_CAMPAIGN_STAGES.find((s) => s.id === stageId);
+  if (fixed) return fixed;
+  const infLv = parseInfiniteStageLevel(stageId);
+  if (infLv !== null) return generateInfiniteStage(infLv);
+  return null;
+}
+
+export function getNextStageFor(stage: StageDef): StageDef | null {
+  if (stage.isEndless) return null;
+  if (stage.infiniteLevel !== undefined) {
+    return generateInfiniteStage(stage.infiniteLevel + 1);
+  }
+  const idx = ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
+  if (idx >= 0 && idx < ALL_CAMPAIGN_STAGES.length - 1) {
+    return ALL_CAMPAIGN_STAGES[idx + 1];
+  }
+  if (idx === ALL_CAMPAIGN_STAGES.length - 1) {
+    return generateInfiniteStage(1);
+  }
+  return null;
+}
+
+export function getHighestUnlockedInfiniteLevel(stageStars: Record<string, number>): number {
+  let lv = 1;
+  while ((stageStars[`inf-${lv}`] ?? 0) >= 1 && lv < 9999) {
+    lv++;
+  }
+  return lv;
+}
 
 export const MAX_OPERATOR_LEVEL = 15;
 
@@ -2797,21 +3530,27 @@ export const ENEMY_SCORE_VALUES: Record<EnemyArchetype, number> = {
   frost_gargoyle: 310,
   pyro_drake: 680,
   boss_starforge: 4200,
+  pyro_grenadier: 290,
+  cryo_mortar: 560,
+  electro_sniper: 410,
 };
 
 export const ENDLESS_STAGE: StageDef = {
   id: 'endless',
   code: '∞',
   name: '边境无尽裂隙',
-  subtitle: '六路无尽波次 · 临时战场强化 · 三首领轮换',
+  subtitle: '六路无尽波次 · 数量与战力双递增 · 远程炮兵与多首领',
   theme: 'rift',
   isEndless: true,
   initialDp: 165,
   baseDurability: 10,
   parTimeSeconds: 9999,
-  tip: '六路无尽模式：每波三选一临时强化 · 干员可重复部署 · 每 5 波轮换熔核巨像、雷暴主宰与焚星主宰！',
-  failureHint: '无尽裂隙包含全部 25 种元素与飞行怪兽及三大首领，善用元素地块与全键盘技能释放（Q–P）稳住防线。',
+  tip: '六路无尽模式：波次越高怪越多越强 · 掷弹兵/迫击炮/狙击手参战 · 每 5 波多首领同台压境！',
+  failureHint: '无尽裂隙包含全部 28 种元素、远程炮兵与飞行怪兽及三大首领，善用元素地块与全键盘技能释放（Q–P）稳住防线。',
   mainEnemies: [
+    'pyro_grenadier',
+    'cryo_mortar',
+    'electro_sniper',
     'pyro_imp',
     'hydro_siren',
     'anemo_harpy',
@@ -2996,149 +3735,159 @@ export function rollEndlessBuffChoices(waveCleared: number): EndlessBuffDef[] {
 export function generateEndlessWave(waveNumber: number): WaveDef {
   const isBossWave = waveNumber % 5 === 0;
   const tier = Math.floor((waveNumber - 1) / 5);
-  const baseInterval = Math.max(0.54, 1.85 - waveNumber * 0.075);
+  const baseInterval = Math.max(0.36, 1.72 - waveNumber * 0.085);
+  const swarmBoost = 1 + Math.min(2.2, Math.max(0, waveNumber - 3) * 0.09);
   const entries: WaveDef['entries'] = [];
 
   if (waveNumber === 1) {
-    entries.push({ enemyId: 'grunt', count: 5, interval: 1.8 });
+    entries.push({ enemyId: 'grunt', count: 6, interval: 1.65 });
   } else if (waveNumber === 2) {
-    entries.push({ enemyId: 'grunt', count: 5, interval: 1.6 });
-    entries.push({ enemyId: 'runner', count: 3, interval: 1.5 });
+    entries.push({ enemyId: 'grunt', count: 7, interval: 1.45 });
+    entries.push({ enemyId: 'runner', count: 4, interval: 1.35 });
   } else {
-    // Gradually replace weak fodder with higher-tier units after wave 10 to raise lethality without entity bloat
-    const gruntRaw = 4 + Math.floor(waveNumber * 0.7) - Math.max(0, waveNumber - 10) * 0.55;
-    const gruntCount = Math.max(2, Math.min(12, Math.round(gruntRaw)));
+    // Ever-escalating enemy counts + tighter spawn intervals for authentic endless horde pressure
+    const gruntCount = Math.min(28, Math.round((5 + waveNumber * 0.95) * (waveNumber > 15 ? 0.85 : 1)));
     entries.push({ enemyId: 'grunt', count: gruntCount, interval: baseInterval });
 
-    const runnerRaw = 2 + Math.floor(waveNumber * 0.5) - Math.max(0, waveNumber - 16) * 0.25;
-    const runnerCount = Math.max(2, Math.min(10, Math.round(runnerRaw)));
-    entries.push({ enemyId: 'runner', count: runnerCount, interval: Math.max(0.5, baseInterval * 0.9) });
+    const runnerCount = Math.min(24, Math.round((3 + waveNumber * 0.78)));
+    entries.push({ enemyId: 'runner', count: runnerCount, interval: Math.max(0.34, baseInterval * 0.82) });
 
     if (waveNumber >= 3) {
       entries.push({
         enemyId: 'shielder',
-        count: 1 + Math.min(9, Math.floor((waveNumber - 1) / 2)),
-        interval: Math.max(0.82, baseInterval * 1.1),
+        count: Math.min(18, Math.round((2 + (waveNumber - 1) * 0.6) * swarmBoost)),
+        interval: Math.max(0.56, baseInterval * 1.02),
       });
-    }
-    if (waveNumber >= 3) {
       entries.push({
         enemyId: 'heavy',
-        count: 1 + Math.min(9, Math.floor((waveNumber - 1) / 2)),
-        interval: Math.max(0.88, baseInterval * 1.15),
+        count: Math.min(18, Math.round((2 + (waveNumber - 1) * 0.55) * swarmBoost)),
+        interval: Math.max(0.62, baseInterval * 1.06),
       });
-    }
-    if (waveNumber >= 3) {
       entries.push({
         enemyId: 'sky_scout',
-        count: 2 + Math.min(8, Math.floor((waveNumber - 2) / 2)),
-        interval: Math.max(0.9, 1.45 - tier * 0.1),
+        count: Math.min(18, 2 + Math.floor((waveNumber - 2) * 0.75)),
+        interval: Math.max(0.62, 1.35 - tier * 0.12),
       });
     }
     if (waveNumber >= 4) {
       entries.push({
         enemyId: 'caster',
-        count: 1 + Math.min(8, Math.floor((waveNumber - 2) / 2)),
-        interval: Math.max(0.9, baseInterval * 1.18),
+        count: Math.min(14, 1 + Math.floor((waveNumber - 2) * 0.6)),
+        interval: Math.max(0.68, baseInterval * 1.08),
+      });
+      entries.push({
+        enemyId: 'pyro_grenadier',
+        count: Math.min(16, 2 + Math.floor((waveNumber - 3) * 0.65)),
+        interval: Math.max(0.7, baseInterval * 1.1),
       });
       entries.push({
         enemyId: 'splitter',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 3) / 2)),
-        interval: Math.max(0.98, baseInterval * 1.24),
+        count: Math.min(14, 1 + Math.floor((waveNumber - 3) * 0.58)),
+        interval: Math.max(0.72, baseInterval * 1.14),
       });
       entries.push({
         enemyId: 'pyro_imp',
-        count: 2 + Math.min(9, Math.floor((waveNumber - 3) / 2)),
-        interval: Math.max(0.8, baseInterval * 1.0),
+        count: Math.min(20, 3 + Math.floor((waveNumber - 3) * 0.75)),
+        interval: Math.max(0.55, baseInterval * 0.92),
       });
       entries.push({
         enemyId: 'frost_gargoyle',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 3) / 2)),
-        interval: Math.max(1.05, 1.75 - tier * 0.12),
+        count: Math.min(14, 1 + Math.floor((waveNumber - 3) * 0.55)),
+        interval: Math.max(0.78, 1.65 - tier * 0.14),
       });
     }
     if (waveNumber >= 5) {
       entries.push({
         enemyId: 'healer',
-        count: Math.min(6, 1 + Math.floor((waveNumber - 5) / 3)),
-        interval: Math.max(1.3, 2.0 - tier * 0.12),
+        count: Math.min(10, 1 + Math.floor((waveNumber - 5) / 2.5)),
+        interval: Math.max(0.95, 1.9 - tier * 0.14),
         lane: 2,
       });
       entries.push({
         enemyId: 'bomber',
-        count: 2 + Math.min(8, Math.floor((waveNumber - 4) / 2)),
-        interval: Math.max(0.82, baseInterval * 1.05),
+        count: Math.min(18, 2 + Math.floor((waveNumber - 4) * 0.72)),
+        interval: Math.max(0.62, baseInterval * 0.95),
       });
       entries.push({
         enemyId: 'anemo_harpy',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 4) / 3)),
-        interval: Math.max(1.0, 1.65 - tier * 0.1),
+        count: Math.min(14, 1 + Math.floor((waveNumber - 4) * 0.5)),
+        interval: Math.max(0.75, 1.5 - tier * 0.12),
       });
     }
     if (waveNumber >= 6) {
       entries.push({
+        enemyId: 'cryo_mortar',
+        count: Math.min(14, 1 + Math.floor((waveNumber - 5) * 0.58)),
+        interval: Math.max(0.85, 1.85 - tier * 0.14),
+      });
+      entries.push({
         enemyId: 'breaker',
-        count: Math.min(7, 1 + Math.floor((waveNumber - 6) / 3)),
-        interval: Math.max(1.3, 2.2 - tier * 0.14),
+        count: Math.min(12, 1 + Math.floor((waveNumber - 6) * 0.48)),
+        interval: Math.max(0.95, 2.0 - tier * 0.15),
       });
       entries.push({
         enemyId: 'cryo_archer',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 5) / 3)),
-        interval: Math.max(1.15, 1.9 - tier * 0.12),
+        count: Math.min(14, 2 + Math.floor((waveNumber - 5) * 0.5)),
+        interval: Math.max(0.82, 1.75 - tier * 0.14),
       });
       entries.push({
         enemyId: 'geo_sentinel',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 5) / 3)),
-        interval: Math.max(1.35, 2.3 - tier * 0.14),
+        count: Math.min(12, 1 + Math.floor((waveNumber - 5) * 0.46)),
+        interval: Math.max(1.0, 2.1 - tier * 0.16),
       });
     }
     if (waveNumber >= 7) {
       entries.push({
+        enemyId: 'electro_sniper',
+        count: Math.min(14, 2 + Math.floor((waveNumber - 6) * 0.55)),
+        interval: Math.max(0.85, 1.85 - tier * 0.14),
+      });
+      entries.push({
         enemyId: 'wraith',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 6) / 3)),
-        interval: Math.max(1.15, 2.0 - tier * 0.14),
+        count: Math.min(14, 1 + Math.floor((waveNumber - 6) * 0.52)),
+        interval: Math.max(0.85, 1.8 - tier * 0.16),
       });
       entries.push({
         enemyId: 'hydro_siren',
-        count: 1 + Math.min(6, Math.floor((waveNumber - 6) / 3)),
-        interval: Math.max(1.4, 2.4 - tier * 0.14),
+        count: Math.min(10, 1 + Math.floor((waveNumber - 6) * 0.45)),
+        interval: Math.max(1.0, 2.1 - tier * 0.16),
       });
       entries.push({
         enemyId: 'pyro_drake',
-        count: 1 + Math.min(7, Math.floor((waveNumber - 6) / 3)),
-        interval: Math.max(1.25, 2.2 - tier * 0.14),
+        count: Math.min(12, 1 + Math.floor((waveNumber - 6) * 0.5)),
+        interval: Math.max(0.95, 2.0 - tier * 0.16),
       });
     }
     if (waveNumber >= 8) {
       entries.push({
         enemyId: 'storm_weaver',
-        count: 1 + Math.min(6, Math.floor((waveNumber - 7) / 3)),
-        interval: Math.max(1.45, 2.5 - tier * 0.14),
+        count: Math.min(12, 1 + Math.floor((waveNumber - 7) * 0.45)),
+        interval: Math.max(1.05, 2.2 - tier * 0.16),
       });
     }
     if (waveNumber >= 9) {
       entries.push({
         enemyId: 'glacier_colossus',
-        count: 1 + Math.min(6, Math.floor((waveNumber - 9) / 3)),
-        interval: Math.max(1.75, 3.0 - tier * 0.18),
+        count: Math.min(10, 1 + Math.floor((waveNumber - 9) * 0.42)),
+        interval: Math.max(1.3, 2.7 - tier * 0.2),
       });
     }
     if (waveNumber >= 11) {
       entries.push({
         enemyId: 'ember_knight',
-        count: 1 + Math.min(6, Math.floor((waveNumber - 11) / 3)),
-        interval: Math.max(1.75, 3.1 - tier * 0.18),
+        count: Math.min(10, 1 + Math.floor((waveNumber - 11) * 0.42)),
+        interval: Math.max(1.3, 2.75 - tier * 0.2),
       });
     }
     if (isBossWave) {
       const bossCycle = (waveNumber / 5 - 1) % 3;
       const bossId: EnemyArchetype =
         bossCycle === 0 ? 'boss_molten' : bossCycle === 1 ? 'boss_tempest' : 'boss_starforge';
-      const bossCount = waveNumber >= 25 ? 3 : waveNumber >= 15 ? 2 : 1;
+      const bossCount = Math.min(5, 1 + Math.floor((waveNumber - 5) / 5));
       entries.unshift({
         enemyId: bossId,
         count: bossCount,
-        interval: bossCount >= 3 ? 3.8 : 4.2,
+        interval: bossCount >= 4 ? 2.6 : bossCount >= 3 ? 3.2 : 3.8,
         lane: 2,
       });
     }
@@ -3147,15 +3896,15 @@ export function generateEndlessWave(waveNumber: number): WaveDef {
   const bossCycle = Math.max(0, Math.floor(waveNumber / 5 - 1) % 3);
   const bossLabel =
     bossCycle === 0 ? '熔核巨像' : bossCycle === 1 ? '雷暴主宰' : '焚星主宰';
-  const hpMultLabel = (Math.pow(1.16, Math.max(0, waveNumber - 1)) * (1 + tier * 0.12)).toFixed(1);
+  const hpMultLabel = (Math.pow(1.22, Math.max(0, waveNumber - 1)) * (1 + tier * 0.22)).toFixed(1);
   const isTierSurge = waveNumber > 1 && (waveNumber - 1) % 5 === 0;
 
   return {
     waveNumber,
-    prepDelay: waveNumber === 1 ? 3 : 6,
+    prepDelay: waveNumber === 1 ? 3 : 5.5,
     isBossWave,
     label: isBossWave
-      ? `第 ${waveNumber} 波 · 首领${bossLabel}来袭（威胁 ×${hpMultLabel}）`
+      ? `第 ${waveNumber} 波 · 首领${bossLabel}狂潮（威胁 ×${hpMultLabel}）`
       : isTierSurge
       ? `无尽第 ${waveNumber} 波 · 裂隙异变 Lv.${tier + 1}（威胁 ×${hpMultLabel}）`
       : `无尽第 ${waveNumber} 波（威胁 ×${hpMultLabel}）`,

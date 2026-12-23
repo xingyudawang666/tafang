@@ -64,6 +64,9 @@ const ENEMY_ORDER: EnemyArchetype[] = [
   'pyro_drake',
   'geo_sentinel',
   'ember_knight',
+  'pyro_grenadier',
+  'cryo_mortar',
+  'electro_sniper',
   'boss_molten',
   'boss_tempest',
   'boss_starforge',
@@ -72,7 +75,7 @@ const ENEMY_ORDER: EnemyArchetype[] = [
 type EnemyFilter = 'all' | 'boss' | AuraElement;
 
 const ENEMY_FILTERS: Array<{ id: EnemyFilter; label: string }> = [
-  { id: 'all', label: '全部 (25)' },
+  { id: 'all', label: '全部 (28)' },
   { id: 'pyro', label: '火' },
   { id: 'hydro', label: '水' },
   { id: 'cryo', label: '冰' },

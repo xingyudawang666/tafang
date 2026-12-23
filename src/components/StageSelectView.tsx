@@ -1,16 +1,19 @@
 import { useState } from 'react';
-import { ArrowLeft, Award, BookOpen, Infinity as InfinityIcon, Lock, Play, SlidersHorizontal, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Award, BookOpen, ChevronLeft, ChevronRight, Infinity as InfinityIcon, Lock, Play, SlidersHorizontal, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import {
   ALL_CAMPAIGN_STAGES,
   CHAPTER_1_STAGES,
   CHAPTER_2_STAGES,
   CHAPTER_3_STAGES,
+  CHAPTER_4_STAGES,
   ENDLESS_MILESTONES,
   ENDLESS_STAGE,
   ENEMIES,
   MAX_OPERATOR_LEVEL,
   OPERATORS,
   TILE_FEATURE_META,
+  generateInfiniteStage,
+  getHighestUnlockedInfiniteLevel,
   getShardTrainCost,
   getUpgradeCost,
 } from '../game/data';
@@ -46,9 +49,13 @@ const THEME_ACCENTS: Record<StageDef['theme'], string> = {
   abyss: '#FBBF24',
 };
 
+type ChapterTab = 1 | 2 | 3 | 4 | 'inf';
+const INF_PAGE_SIZE = 10;
+
 const CHAPTER_META: Record<
-  1 | 2 | 3,
+  ChapterTab,
   {
+    code: string;
     title: string;
     subtitle: string;
     banner: string;
@@ -57,6 +64,7 @@ const CHAPTER_META: Record<
   }
 > = {
   1: {
+    code: 'CHAPTER 01 · 5 关卡',
     title: '第一章 · 边境裂隙',
     subtitle: '六路防线守卫哨站、林地与跨谷裂隙铁桥，直面飞翼魔物与熔核巨像',
     banner: chapter1Banner,
@@ -64,6 +72,7 @@ const CHAPTER_META: Record<
     accent: '#38BDF8',
   },
   2: {
+    code: 'CHAPTER 02 · 5 关卡',
     title: '第二章 · 雷霜穹顶',
     subtitle: '全图极寒每秒扣除未庇护干员生命，需围绕「赤焰」3×3 部署抵御严寒与冰霜飞翼',
     banner: chapter2Banner,
@@ -71,11 +80,28 @@ const CHAPTER_META: Record<
     accent: '#67E8F9',
   },
   3: {
+    code: 'CHAPTER 03 · 5 关卡',
     title: '第三章 · 焚星熔狱',
     subtitle: '全图炽热每秒灼伤未降温干员，需围绕「霜语」3×3 部署抗衡炎龙与焚星主宰',
     banner: chapter3Banner,
     fallbackGrad: 'linear-gradient(120deg, #2b1313 0%, #22141c 55%, #3a1f0b 100%)',
     accent: '#FBBF24',
+  },
+  4: {
+    code: 'CHAPTER 04 · 5 关卡',
+    title: '第四章 · 烬霜炮阵',
+    subtitle: '炽焰掷弹兵、霜晶迫击炮与雷霆狙击手全面投入战线，守住双首领终末要塞',
+    banner: chapter3Banner,
+    fallbackGrad: 'linear-gradient(120deg, #2a1520 0%, #182236 60%, #341a10 100%)',
+    accent: '#F97316',
+  },
+  inf: {
+    code: 'INFINITE · EX-∞ 征途',
+    title: '无限征途 · 无尽关卡',
+    subtitle: '经典无限推关模式：每关确定性随机生成地形、环境与远程炮兵编队，每 5 关迎战强化首领，通关解锁下一关',
+    banner: endlessRiftBanner,
+    fallbackGrad: 'linear-gradient(120deg, #0f2428 0%, #131c30 55%, #1d1532 100%)',
+    accent: '#34D399',
   },
 };
 
@@ -89,18 +115,27 @@ export function StageSelectView({
   onToggleMute,
   onClaimBounty,
 }: StageSelectViewProps) {
-  const [chapter, setChapter] = useState<1 | 2 | 3>(() => {
+  const highestInf = getHighestUnlockedInfiniteLevel(save.stageStars);
+  const [chapter, setChapter] = useState<ChapterTab>(() => {
     try {
       const saved = sessionStorage.getItem('ef_stage_chapter');
       if (saved === '2') return 2;
       if (saved === '3') return 3;
+      if (saved === '4') return 4;
+      if (saved === 'inf') return 'inf';
     } catch {
       // ignore storage errors
     }
     return 1;
   });
-  const selectChapter = (ch: 1 | 2 | 3) => {
+  const [infPage, setInfPage] = useState<number>(() =>
+    Math.floor((highestInf - 1) / INF_PAGE_SIZE)
+  );
+  const selectChapter = (ch: ChapterTab) => {
     setChapter(ch);
+    if (ch === 'inf') {
+      setInfPage(Math.floor((highestInf - 1) / INF_PAGE_SIZE));
+    }
     try {
       sessionStorage.setItem('ef_stage_chapter', String(ch));
     } catch {
@@ -118,13 +153,23 @@ export function StageSelectView({
       save.shards >= getShardTrainCost(lv)
     );
   }).length;
-  const visibleStages =
-    chapter === 1 ? CHAPTER_1_STAGES : chapter === 2 ? CHAPTER_2_STAGES : CHAPTER_3_STAGES;
+  const infStartLv = infPage * INF_PAGE_SIZE + 1;
+  const visibleStages: StageDef[] =
+    chapter === 1
+      ? CHAPTER_1_STAGES
+      : chapter === 2
+      ? CHAPTER_2_STAGES
+      : chapter === 3
+      ? CHAPTER_3_STAGES
+      : chapter === 4
+      ? CHAPTER_4_STAGES
+      : Array.from({ length: INF_PAGE_SIZE }, (_, i) => generateInfiniteStage(infStartLv + i));
   const totalStars = ALL_CAMPAIGN_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
   const maxStars = ALL_CAMPAIGN_STAGES.length * 3;
   const ch1Stars = CHAPTER_1_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
   const ch2Stars = CHAPTER_2_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
   const ch3Stars = CHAPTER_3_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
+  const ch4Stars = CHAPTER_4_STAGES.reduce((sum, s) => sum + (save.stageStars[s.id] ?? 0), 0);
   const chapterMeta = CHAPTER_META[chapter];
   const bestRun = save.endlessLeaderboard[0] ?? null;
   const bestWave = save.endlessLeaderboard.reduce((m, r) => Math.max(m, r.wave), 0);
@@ -261,7 +306,7 @@ export function StageSelectView({
                 className="text-[10px] sm:text-xs font-mono font-semibold tracking-wider uppercase"
                 style={{ color: chapterMeta.accent }}
               >
-                CHAPTER 0{chapter} · 5 关卡 · 总星 {totalStars}/{maxStars}
+                {chapterMeta.code} · 总星 {totalStars}/{maxStars}
               </div>
               <h1 className="text-lg sm:text-2xl [@media(max-height:500px)]:text-base font-bold text-slate-50 mt-0.5" style={{ textWrap: 'balance' }}>
                 {chapterMeta.title}
@@ -272,10 +317,10 @@ export function StageSelectView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0c121c]/85 border border-slate-700/90 text-[11px] sm:text-xs">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0c121c]/85 border border-slate-700/90 text-[11px] sm:text-xs">
                 <button
                   onClick={() => selectChapter(1)}
-                  className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 1
                       ? 'bg-slate-100 text-slate-950 font-semibold'
                       : 'text-slate-300 hover:text-white'
@@ -285,7 +330,7 @@ export function StageSelectView({
                 </button>
                 <button
                   onClick={() => selectChapter(2)}
-                  className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 2
                       ? 'bg-sky-400 text-slate-950 font-semibold'
                       : 'text-slate-300 hover:text-white'
@@ -295,13 +340,34 @@ export function StageSelectView({
                 </button>
                 <button
                   onClick={() => selectChapter(3)}
-                  className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chapter === 3
                       ? 'bg-amber-400 text-slate-950 font-semibold'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   三 ({ch3Stars}/15)
+                </button>
+                <button
+                  onClick={() => selectChapter(4)}
+                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    chapter === 4
+                      ? 'bg-orange-400 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  四 ({ch4Stars}/15)
+                </button>
+                <button
+                  onClick={() => selectChapter('inf')}
+                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    chapter === 'inf'
+                      ? 'bg-emerald-400 text-slate-950 font-semibold'
+                      : 'text-emerald-300 hover:text-emerald-200'
+                  }`}
+                >
+                  <InfinityIcon className="w-3 h-3" />
+                  无限 (EX-{highestInf})
                 </button>
               </div>
               <button
@@ -314,17 +380,70 @@ export function StageSelectView({
           </div>
         </section>
 
+        {/* Pagination bar for Infinite Stages */}
+        {chapter === 'inf' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-3 py-2 rounded-lg bg-[#131e2c]/90 border border-emerald-500/30 text-xs shrink-0">
+            <div className="flex items-center gap-2 text-slate-200">
+              <span className="font-mono font-semibold text-emerald-300">
+                EX-{infStartLv} ~ EX-{infStartLv + INF_PAGE_SIZE - 1}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-300">
+                已推进至 <strong className="font-mono text-emerald-300">EX-{highestInf}</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setInfPage((p) => Math.max(0, p - 1))}
+                disabled={infPage === 0}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                上一组
+              </button>
+              <button
+                onClick={() => setInfPage((p) => p + 1)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+              >
+                下一组
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => {
+                  const target = generateInfiniteStage(highestInf);
+                  onSelectStage(target);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition-colors whitespace-nowrap"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                挑战最新 EX-{highestInf}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 5-Stage Responsive Grid (1-col portrait phone, 2-3-col tablet/landscape phone, 5-col desktop) */}
         <div className="grid grid-cols-1 min-[520px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4 shrink-0">
           {visibleStages.map((stage) => {
-            const globalIdx = ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
-            const unlocked = isStageUnlocked(globalIdx, save.stageStars, allIds);
+            const isInf = stage.infiniteLevel !== undefined;
+            const globalIdx = isInf ? -1 : ALL_CAMPAIGN_STAGES.findIndex((s) => s.id === stage.id);
+            const unlocked = isInf
+              ? stage.infiniteLevel! <= highestInf
+              : isStageUnlocked(globalIdx, save.stageStars, allIds);
             const stars = save.stageStars[stage.id] ?? 0;
             const accent = THEME_ACCENTS[stage.theme];
-            const prevStage = globalIdx > 0 ? ALL_CAMPAIGN_STAGES[globalIdx - 1] : null;
+            const prevCode = isInf
+              ? stage.infiniteLevel! > 1
+                ? `EX-${stage.infiniteLevel! - 1}`
+                : ''
+              : globalIdx > 0
+              ? ALL_CAMPAIGN_STAGES[globalIdx - 1].code
+              : '';
             const featureNames = stage.tileFeatures
               ? Array.from(new Set(stage.tileFeatures.map((t) => TILE_FEATURE_META[t.type].name)))
               : [];
+            const isBossInf = isInf && stage.infiniteLevel! % 5 === 0;
+            const infThreat = isInf ? Math.pow(1.12, stage.infiniteLevel! - 1) : 1;
 
             return (
               <button
@@ -340,10 +459,15 @@ export function StageSelectView({
                 {/* Top Row: Code + Stars */}
                 <div className="flex items-center justify-between gap-1 w-full mb-1.5 sm:mb-3 [@media(max-height:500px)]:mb-1">
                   <span
-                    className="font-mono text-xs sm:text-base [@media(max-height:500px)]:text-xs font-bold tabular-nums"
+                    className="inline-flex items-center gap-1.5 font-mono text-xs sm:text-base [@media(max-height:500px)]:text-xs font-bold tabular-nums"
                     style={{ color: unlocked ? accent : '#64748B' }}
                   >
                     {stage.code}
+                    {isBossInf && (
+                      <span className="px-1 py-0.5 text-[9px] font-bold bg-rose-500/90 text-white rounded leading-none">
+                        BOSS
+                      </span>
+                    )}
                   </span>
                   <div className="flex items-center gap-0.5" aria-label={`星级 ${stars}`}>
                     {[1, 2, 3].map((s) => (
@@ -371,6 +495,7 @@ export function StageSelectView({
                 <div className="mt-1.5 sm:mt-3 pt-1.5 sm:pt-3 [@media(max-height:500px)]:mt-1 [@media(max-height:500px)]:pt-1 border-t border-slate-700/50 space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs text-slate-300 w-full">
                   <div className="font-mono tabular-nums text-slate-300">
                     6路 · {stage.waves.length}波 · {stage.initialDp}费
+                    {isInf ? ` · ×${infThreat >= 10 ? infThreat.toFixed(0) : infThreat.toFixed(2)}` : ''}
                   </div>
                   <div className="text-slate-400 truncate [@media(max-height:500px)]:hidden">
                     敌人：{stage.mainEnemies.map((id) => ENEMIES[id].name).join('、')}
@@ -406,7 +531,7 @@ export function StageSelectView({
                   ) : (
                     <span className="inline-flex items-center gap-1 text-slate-500">
                       <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                      需{prevStage?.code}
+                      需{prevCode}
                     </span>
                   )}
                 </div>
@@ -457,7 +582,7 @@ export function StageSelectView({
               </h2>
             </div>
             <p className="text-xs [@media(max-height:500px)]:hidden text-slate-200/90 leading-relaxed max-w-2xl">
-              无上限波次递增 · 每肃清一波可三选一叠加临时战场强化 · 每 5 波轮换迎战强化版熔核巨像、雷暴主宰与焚星主宰，记录个人最高积分排名。
+              无上限波次且敌人随波数越来越强、数量持续暴增 · 掷弹兵、霜晶迫击炮与雷霆狙击手加入战线 · 每 5 波多首领同台压境，记录个人最高积分排名。
             </p>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-300 pt-0.5">
               <span>

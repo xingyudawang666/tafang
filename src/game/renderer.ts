@@ -195,8 +195,12 @@ function getGlowCanvas(color: string, coreColor?: string): HTMLCanvasElement | n
   const cached = glowCanvasCache.get(key);
   if (cached) return cached;
   if (typeof document === 'undefined') return null;
-  if (glowCanvasCache.size > 64) {
-    glowCanvasCache.clear();
+  if (glowCanvasCache.size > 96) {
+    let drop = 16;
+    for (const k of glowCanvasCache.keys()) {
+      glowCanvasCache.delete(k);
+      if (--drop <= 0) break;
+    }
   }
   const sz = 48;
   const half = sz / 2;
@@ -289,7 +293,7 @@ function drawCachedText(
   let entry = textSpriteCache.get(key);
   if (!entry) {
     if (typeof document === 'undefined') return;
-    if (textSpriteCache.size >= 320) {
+    if (textSpriteCache.size >= 512) {
       // Evict oldest slice only when static label cache genuinely fills
       let drop = 48;
       for (const k of textSpriteCache.keys()) {
@@ -762,29 +766,32 @@ export function renderBattlefield(
     drawOperator(ctx, layout, op, op.uid === engine.selectedOpUid, hotkey, engine.getOperatorEnvStatus(op), timeSec);
   }
 
-  // 8. Draw enemies (depth sorted by lane then x, reusing buffer to cut GC)
+  // 8. Draw enemies (depth sorted by lane then x, reusing buffer to cut GC; set imageSmoothingEnabled once for entire batch)
+  const enemyCount = engine.enemies.length;
   sortedEnemiesBuf.length = 0;
-  for (let i = 0; i < engine.enemies.length; i++) {
+  for (let i = 0; i < enemyCount; i++) {
     sortedEnemiesBuf.push(engine.enemies[i]);
   }
   sortedEnemiesBuf.sort((a, b) => a.row - b.row || b.x - a.x);
-  for (let i = 0; i < sortedEnemiesBuf.length; i++) {
+  ctx.imageSmoothingEnabled = false;
+  for (let i = 0; i < enemyCount; i++) {
     const enemy = sortedEnemiesBuf[i];
-    drawEnemy(ctx, layout, enemy, enemy.uid === engine.selectedEnemyUid, timeSec);
+    drawEnemy(ctx, layout, enemy, enemy.uid === engine.selectedEnemyUid, timeSec, enemyCount);
   }
+  ctx.imageSmoothingEnabled = true;
 
   // 9. Draw projectiles (save/restore only when rotating cryo shards)
   for (let i = 0; i < engine.projectiles.length; i++) {
     const p = engine.projectiles[i];
     const px = gridX + p.x * tileW;
     const py = gridY + p.y * tileH;
-    if (p.kind === 'electro_bolt') {
-      ctx.strokeStyle = '#E9D5FF';
-      ctx.lineWidth = 3;
+    if (p.kind === 'electro_bolt' || p.kind === 'enemy_electro') {
+      ctx.strokeStyle = p.kind === 'enemy_electro' ? '#C084FC' : '#E9D5FF';
+      ctx.lineWidth = p.kind === 'enemy_electro' ? 3.5 : 3;
       ctx.beginPath();
       const ang = Math.atan2(p.targetY - p.fromY, p.targetX - p.fromX);
-      ctx.moveTo(px - Math.cos(ang) * 14, py - Math.sin(ang) * 14);
-      ctx.lineTo(px + Math.cos(ang) * 8, py + Math.sin(ang) * 8);
+      ctx.moveTo(px - Math.cos(ang) * 16, py - Math.sin(ang) * 16);
+      ctx.lineTo(px + Math.cos(ang) * 9, py + Math.sin(ang) * 9);
       ctx.stroke();
     } else if (p.kind === 'cryo_shard') {
       ctx.save();
@@ -876,6 +883,7 @@ export function renderBattlefield(
 
   // 11. Draw particles (pass 1: soft smoke & mist clouds, pass 2: non-additive crisp, pass 3: additive glow)
   const ptCount = engine.particles.length;
+  const highDensityPts = ptCount > 90 || enemyCount >= 80;
   if (ptCount > 0) {
     if (compositeAdditive) {
       ctx.globalCompositeOperation = 'source-over';
@@ -884,13 +892,13 @@ export function renderBattlefield(
     for (let i = 0; i < ptCount; i++) {
       const pt = engine.particles[i];
       if (pt.shape === 'smoke' || pt.shape === 'mist') {
-        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH, highDensityPts);
       }
     }
     for (let i = 0; i < ptCount; i++) {
       const pt = engine.particles[i];
       if (pt.shape !== 'smoke' && pt.shape !== 'mist' && !pt.additive) {
-        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH, highDensityPts);
       }
     }
     ctx.globalCompositeOperation = 'lighter';
@@ -898,7 +906,7 @@ export function renderBattlefield(
     for (let i = 0; i < ptCount; i++) {
       const pt = engine.particles[i];
       if (pt.shape !== 'smoke' && pt.shape !== 'mist' && pt.additive) {
-        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH);
+        drawParticle(ctx, pt, gridX + pt.x * tileW, gridY + pt.y * tileH, highDensityPts);
       }
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -1415,7 +1423,8 @@ function drawEnemy(
   layout: BoardLayout,
   e: ActiveEnemy,
   isSelected: boolean,
-  timeSec: number
+  timeSec: number,
+  enemyCount = 0
 ) {
   const def = ENEMIES[e.defId];
   const baseScale = Math.min(layout.tileW, layout.tileH);
@@ -1423,10 +1432,11 @@ function drawEnemy(
   const cy = layout.gridY + (e.row + 0.5 + e.yOffset) * layout.tileH;
   const r = baseScale * def.radius;
   const isFlying = Boolean(def.isFlying);
+  const ultraCrowd = enemyCount >= 85 && !def.isBoss;
   const flyLift = isFlying
-    ? -Math.round(baseScale * 0.24) + (e.frozenLeft > 0 ? 0 : Math.sin(timeSec * 4.5 + e.walkPhase) * 2.5)
+    ? -Math.round(baseScale * 0.24) + (e.frozenLeft > 0 || ultraCrowd ? 0 : Math.sin(timeSec * 4.5 + e.walkPhase) * 2.5)
     : 0;
-  const bob = e.frozenLeft > 0 ? 0 : isFlying ? 0 : Math.sin(e.walkPhase) * 2.2;
+  const bob = e.frozenLeft > 0 || isFlying || ultraCrowd ? 0 : Math.sin(e.walkPhase) * 2.2;
 
   // Boss ground aura
   if (def.isBoss) {
@@ -1439,7 +1449,7 @@ function drawEnemy(
   } else if (e.affixes.length > 0) {
     // Endless elite affix pedestal glow ring
     const afDef = ELITE_AFFIX_BY_ID[e.affixes[0]];
-    const pulse = 1 + Math.sin(timeSec * (e.frenzyTriggered ? 10 : 5)) * 0.07;
+    const pulse = ultraCrowd ? 1 : 1 + Math.sin(timeSec * (e.frenzyTriggered ? 10 : 5)) * 0.07;
     ctx.strokeStyle = e.frenzyTriggered ? 'rgba(251,113,133,0.9)' : hexWithAlpha(afDef.color, 0.85);
     ctx.lineWidth = e.affixes.length >= 2 || e.frenzyTriggered ? 2.4 : 1.9;
     ctx.beginPath();
@@ -1515,9 +1525,7 @@ function drawEnemy(
     const stretchY = e.frozenLeft > 0 ? 1 : 1 + Math.sin(e.walkPhase * 2) * 0.03;
     const drawW = Math.round(drawSize / stretchY);
     const drawH = Math.round(drawSize * stretchY);
-    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(sprite, Math.round(ex - drawW / 2), Math.round(ey + r * 0.52 - drawH), drawW, drawH);
-    ctx.imageSmoothingEnabled = true;
   } else {
     ctx.fillStyle = e.hitFlash > 0.2 ? '#FFFFFF' : def.color;
     ctx.beginPath();
@@ -1643,27 +1651,58 @@ function drawEnemy(
   }
 }
 
-function drawAuraBadge(ctx: CanvasRenderingContext2D, x: number, y: number, el: AuraElement, ratio: number) {
+const auraBadgeCache = new Map<string, HTMLCanvasElement>();
+const AURA_BADGE_SZ = 22;
+
+function getAuraBadgeCanvas(el: AuraElement, step: number): HTMLCanvasElement | null {
+  const key = `${el}|${step}`;
+  const cached = auraBadgeCache.get(key);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = AURA_BADGE_SZ;
+  c.height = AURA_BADGE_SZ;
+  const bctx = c.getContext('2d');
+  if (!bctx) return null;
   const meta = ELEMENT_META[el];
-  ctx.fillStyle = 'rgba(15,23,42,0.92)';
-  ctx.beginPath();
-  ctx.arc(x, y, 8.5, 0, Math.PI * 2);
-  ctx.fill();
+  const half = AURA_BADGE_SZ / 2;
+  bctx.fillStyle = 'rgba(15,23,42,0.92)';
+  bctx.beginPath();
+  bctx.arc(half, half, 8.5, 0, Math.PI * 2);
+  bctx.fill();
 
-  ctx.strokeStyle = meta.color;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, 8.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.05, ratio));
-  ctx.stroke();
+  const ratio = Math.max(0.08, step / 8);
+  bctx.strokeStyle = meta.color;
+  bctx.lineWidth = 2;
+  bctx.beginPath();
+  bctx.arc(half, half, 8.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+  bctx.stroke();
 
-  drawCachedText(ctx, meta.short, x, y + 0.5, meta.text, 9, true, 'center', 'middle', false);
+  bctx.font = '700 9px "Noto Sans SC", "JetBrains Mono", sans-serif';
+  bctx.textAlign = 'center';
+  bctx.textBaseline = 'middle';
+  bctx.fillStyle = meta.text;
+  bctx.fillText(meta.short, half, half + 0.5);
+
+  auraBadgeCache.set(key, c);
+  return c;
+}
+
+function drawAuraBadge(ctx: CanvasRenderingContext2D, x: number, y: number, el: AuraElement, ratio: number) {
+  const step = Math.max(1, Math.min(8, Math.round(ratio * 8)));
+  const sprite = getAuraBadgeCanvas(el, step);
+  if (sprite) {
+    const half = AURA_BADGE_SZ / 2;
+    ctx.drawImage(sprite, Math.round(x - half), Math.round(y - half), AURA_BADGE_SZ, AURA_BADGE_SZ);
+  }
 }
 
 function drawParticle(
   ctx: CanvasRenderingContext2D,
   pt: GameEngine['particles'][number],
   px: number,
-  py: number
+  py: number,
+  fastPixel = false
 ) {
   const t = 1 - Math.max(0, pt.life) / pt.maxLife;
   const sz = pt.sizeEnd !== undefined ? pt.size + (pt.sizeEnd - pt.size) * t : pt.size;
@@ -1672,6 +1711,14 @@ function drawParticle(
   if (fade <= 0.01 || sz <= 0.4) return;
 
   ctx.globalAlpha = fade;
+
+  // Zero-path-tessellation pixel-crisp fast path under ultra-high wave particle density
+  if (fastPixel && !isSoft && sz <= 5.5 && pt.shape !== 'bolt' && pt.shape !== 'leaf') {
+    const s = Math.max(2, Math.round(sz));
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(Math.round(px - s * 0.5), Math.round(py - s * 0.5), s, s);
+    return;
+  }
 
   switch (pt.shape) {
     case 'smoke':
